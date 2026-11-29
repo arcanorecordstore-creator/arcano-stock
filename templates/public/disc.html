@@ -455,66 +455,50 @@
         {% endif %}
 
         {% if disc.tracks %}
-        <section class="public-disc-section">
-            <h3 class="public-disc-section-title">Tracklist</h3>
-            <ol class="public-tracklist-tbl">
+        {# Tracklist diseno B "Etiqueta" (elegido por Facundo, nov-2026): el play es la
+           etiqueta del vinilo con el lado adentro; al sonar se pone beige con un
+           ecualizador. Mismo reproductor de siempre (clase public-track-play-btn). #}
+        {% set _cover_tl = url_for('serve_cover', filename=disc.cover_local) if disc.cover_local else (disc.cover_url or '') %}
+        {% set _n_audio = disc.tracks|selectattr('has_sample')|list|length %}
+        <section class="public-disc-section tl">
+            <div class="tl-head">
+                <h3 class="public-disc-section-title">Tracklist</h3>
+                <span class="tl-sub">{{ disc.tracks|length }} tema{{ '' if disc.tracks|length == 1 else 's' }}{% if _n_audio %} &middot; {{ _n_audio }} para escuchar{% endif %}</span>
+            </div>
+            <ol class="public-tracklist-tbl tl-list">
                 {% for t in disc.tracks %}
-                <li class="public-track-row" id="track-{{ t.id }}">
-                    <div class="public-track-side">{{ t.lado or (loop.index) }}</div>
-                    <div class="public-track-info">
-                        <div class="public-track-title">{{ t.titulo }}</div>
-                        {% if t.artista and t.artista != disc.artista %}
-                        <div class="public-track-artist">{{ t.artista }}</div>
-                        {% endif %}
+                {% set _kind = t.sample_kind %}
+                {% set _ok = (_kind == 'local') or (_kind == 'youtube' and t.youtube_video_id) or (_kind == 'soundcloud') %}
+                <li class="public-track-row tl-row{% if not _ok %} tl-row-na{% endif %}" id="track-{{ t.id }}">
+                    {% if _ok %}
+                    <button type="button" class="public-track-play-btn tl-label" data-play="{{ _kind }}"
+                            data-track-id="{{ t.id }}"
+                            data-disc-id="{{ disc.id }}"
+                            data-disponible="{{ '1' if not disc.esta_agotado else '0' }}"
+                            {% if _kind == 'local' %}data-audio-url="{{ url_for('serve_sample', filename=t.sample_local) }}"
+                            {% elif _kind == 'youtube' %}data-youtube-id="{{ t.youtube_video_id }}" data-youtube-start="{{ t.youtube_start or 0 }}"
+                            {% else %}data-soundcloud-url="{{ t.youtube_url }}"{% endif %}
+                            data-cover-url="{{ _cover_tl }}"
+                            data-track-title="{{ t.titulo }}"
+                            data-track-artist="{{ t.artista or disc.artista }}"
+                            aria-label="Escuchar {{ t.titulo }}">
+                        <span class="tl-pos">{{ t.lado or loop.index }}</span>
+                        <span class="tl-ico play-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z" fill="currentColor"/></svg></span>
+                        <span class="pause-icon" hidden></span>
+                        <span class="tl-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                    </button>
+                    {% else %}
+                    <div class="tl-label tl-label-na" title="Sin audio">
+                        <span class="tl-pos">{{ t.lado or loop.index }}</span>
+                        <span class="tl-na">sin audio</span>
                     </div>
-                    <div class="public-track-play">
-                        {% if t.sample_kind == 'local' %}
-                            <button type="button" class="public-track-play-btn" data-play="local"
-                                    data-track-id="{{ t.id }}"
-                                    data-disc-id="{{ disc.id }}"
-                                    data-disponible="{{ '1' if not disc.esta_agotado else '0' }}"
-                                    data-audio-url="{{ url_for('serve_sample', filename=t.sample_local) }}"
-                                    data-cover-url="{% if disc.cover_local %}{{ url_for('serve_cover', filename=disc.cover_local) }}{% elif disc.cover_url %}{{ disc.cover_url }}{% endif %}"
-                                    data-track-title="{{ t.titulo }}"
-                                    data-track-artist="{{ t.artista or disc.artista }}"
-                                    aria-label="Reproducir sample de {{ t.titulo }}">
-                                <span class="play-icon">&#9654;</span>
-                                <span class="pause-icon" hidden>&#9724;</span>
-                            </button>
-                        {% elif t.sample_kind == 'youtube' and t.youtube_video_id %}
-                            <button type="button" class="public-track-play-btn" data-play="youtube"
-                                    data-track-id="{{ t.id }}"
-                                    data-disc-id="{{ disc.id }}"
-                                    data-disponible="{{ '1' if not disc.esta_agotado else '0' }}"
-                                    data-youtube-id="{{ t.youtube_video_id }}"
-                                    data-youtube-start="{{ t.youtube_start or 0 }}"
-                                    data-cover-url="{% if disc.cover_local %}{{ url_for('serve_cover', filename=disc.cover_local) }}{% elif disc.cover_url %}{{ disc.cover_url }}{% endif %}"
-                                    data-track-title="{{ t.titulo }}"
-                                    data-track-artist="{{ t.artista or disc.artista }}"
-                                    aria-label="Reproducir sample de {{ t.titulo }} desde YouTube">
-                                <span class="play-icon">&#9654;</span>
-                                <span class="pause-icon" hidden>&#9724;</span>
-                            </button>
-                        {% elif t.sample_kind == 'soundcloud' %}
-                            <button type="button" class="public-track-play-btn" data-play="soundcloud"
-                                    data-track-id="{{ t.id }}"
-                                    data-disc-id="{{ disc.id }}"
-                                    data-disponible="{{ '1' if not disc.esta_agotado else '0' }}"
-                                    data-soundcloud-url="{{ t.youtube_url }}"
-                                    data-cover-url="{% if disc.cover_local %}{{ url_for('serve_cover', filename=disc.cover_local) }}{% elif disc.cover_url %}{{ disc.cover_url }}{% endif %}"
-                                    data-track-title="{{ t.titulo }}"
-                                    data-track-artist="{{ t.artista or disc.artista }}"
-                                    aria-label="Reproducir sample de {{ t.titulo }} desde SoundCloud">
-                                <span class="play-icon">&#9654;</span>
-                                <span class="pause-icon" hidden>&#9724;</span>
-                            </button>
-                        {% else %}
-                            <span class="public-track-nosample" title="Sin sample disponible">&#9834;</span>
-                        {% endif %}
-                    </div>
-                    {% if t.duracion %}
-                    <div class="public-track-dur">{{ t.duracion }}</div>
                     {% endif %}
+                    <div class="tl-info">
+                        {% if t.artista and t.artista != disc.artista %}<div class="tl-artist">{{ t.artista }}</div>{% endif %}
+                        <div class="tl-title">{{ t.titulo }}</div>
+                        <div class="tl-seal"><span class="tl-dot"></span>Sonando</div>
+                    </div>
+                    {% if t.duracion %}<span class="tl-dur">{{ t.duracion }}</span>{% endif %}
                 </li>
                 {% endfor %}
             </ol>
