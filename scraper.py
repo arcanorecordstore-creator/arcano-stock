@@ -34,7 +34,126 @@ ALLOWED_DOMAINS = {"deejay.de", "www.deejay.de"}
 
 # Rotulos de deejay.de que aparecen como "estilo" pero no son generos musicales
 NO_GENEROS = {"news", "all", "vinyl only", "repress", "exclusive", "limited", "180g",
-              "charts", "sale", "pop", "hip-hop", "equipment", "fashion", "pop & rock"}
+              "charts", "sale", "pop", "hip-hop", "equipment", "fashion", "pop & rock",
+              "novedades", "neuheiten", "nouveautes", "nouveautés", "novita", "novità"}
+
+# Precio de venta sugerido: MISMA cuenta que el Drop Hunter (static/app.js):
+#   (costo EUR + envio/comision) x cambio + margen, redondeado a 50 (mitad para arriba)
+#   Ej: 13,87 EUR -> 16,37 -> $818,5 -> $1.318,5 -> $1.300
+PRECIO_ENVIO_COMISION_EUR = 2.5
+PRECIO_TC_UYU_POR_EUR = 50
+PRECIO_MARGEN_UYU = 500
+PRECIO_REDONDEO_UYU = 50
+
+_VARIOS = ("various", "various artists", "v.a.", "v/a", "va", "varios")
+
+
+def precio_sugerido_uyu(costo_eur):
+    """Precio de venta sugerido en pesos a partir del costo en euros (0 si no hay costo)."""
+    try:
+        c = float(costo_eur or 0)
+    except (TypeError, ValueError):
+        return 0
+    if c <= 0:
+        return 0
+    import math
+    bruto = (c + PRECIO_ENVIO_COMISION_EUR) * PRECIO_TC_UYU_POR_EUR + PRECIO_MARGEN_UYU
+    return int(math.floor(bruto / PRECIO_REDONDEO_UYU + 0.5) * PRECIO_REDONDEO_UYU)
+
+
+# ---- Tracks: mismas reglas que el Drop Hunter (deejay_scraper.py) ----
+
+def _split_artist_title(text):
+    """'Artista - Titulo' -> ('Artista', 'Titulo'). Acepta -, – y —, y el formato con
+    comillas de algunos compilados: 'Hardsoul featuring Ron Carroll ‘Back Together’ (Mix)'.
+    Si no hay separador devuelve ('', texto)."""
+    text = (text or "").strip()
+    m = re.match(r"^(.+?)\s+(?:‘(.+)’|“(.+)”|\"(.+)\")(.*)$", text)
+    if m and " - " not in text and " – " not in text:
+        artist = m.group(1).strip()
+        quoted = (m.group(2) or m.group(3) or m.group(4) or "").strip()
+        title = (quoted + " " + m.group(5).strip()).strip()
+        if artist and quoted:
+            return artist, title
+    for sep in (" – ", " — ", " - "):
+        if sep in text:
+            a, b = text.split(sep, 1)
+            if a.strip() and b.strip():
+                return a.strip(), b.strip()
+    return "", text
+
+
+def _artist_tokens(s):
+    """'Aline Umber, AGELESS & X feat. Y' -> {'aline umber', 'ageless', 'x', 'y'}"""
+    parts = re.split(r"\s*(?:,|&|/|\bfeat\.?|\bft\.?|\bvs\.?|\bx\b|\band\b)\s*",
+                     s or "", flags=re.IGNORECASE)
+    return {p.strip().lower() for p in parts if p.strip()}
+
+
+def _fix_swapped_tracks(tracks, header):
+    """Si el sello cargo el tracklist como 'Titulo - Artista', lo da vuelta. Decide por
+    MAYORIA comparando con los artistas del disco (en 'Various' no hay con que comparar)."""
+    hdr = _artist_tokens(header)
+    if not hdr or (header or "").strip().lower() in _VARIOS:
+        return
+    swap = keep = 0
+    for t in tracks:
+        if not t.get("artista"):
+            continue
+        izq = len(_artist_tokens(t["artista"]) & hdr)
+        der = len(_artist_tokens(t["titulo"]) & hdr)
+        if der > izq:
+            swap += 1
+        elif izq > der:
+            keep += 1
+    if swap > keep:
+        for t in tracks:
+            if t.get("artista"):
+                t["artista"], t["titulo"] = t["titulo"], t["artista"]
+
+
+def _fix_duplicate_sides(tracks):
+    """Si deejay repite un lado por error (dos 'A1'), el repetido pasa al siguiente
+    libre (A1 -> A2 -> A3...). Antes ese track se perdia."""
+    usados = {t["lado"] for t in tracks if t.get("lado")}
+    vistos = set()
+    for t in tracks:
+        s = t.get("lado")
+        if s and s in vistos:
+            m = re.match(r"^([A-Za-z]*)(\d+)$", s)
+            if m:
+                n = int(m.group(2)) + 1
+                while f"{m.group(1)}{n}" in usados:
+                    n += 1
+                s = f"{m.group(1)}{n}"
+                usados.add(s)
+                t["lado"] = s
+        vistos.add(s)
+
+
+def armar_tracklist_texto(tracks):
+    """Lineas 'A1. Artista - Titulo' (o 'A1. Titulo' sin artista), como las arma la API
+    del Drop Hunter."""
+    lineas = []
+    for i, t in enumerate(tracks):
+        pref = f"{t.get('lado')}. " if t.get("lado") else f"{i + 1}. "
+        lineas.append(pref + (f"{t['artista']} - {t['titulo']}" if t.get("artista") else (t.get("titulo") or "")))
+    return "\n".join(lineas)
+
+
+def generos_mayuscula_inicial(genero):
+    """'HOUSE - DEEP HOUSE' -> 'House - Deep House' (decision de Facundo, nov-2026: las
+    fichas nuevas con mayuscula inicial). Siglas conocidas quedan en mayusculas.
+    Si ya viene con mayusculas y minusculas, no se toca."""
+    if not genero or genero != genero.upper():
+        return genero
+    siglas = {"UK", "US", "USA", "IDM", "EBM", "DJ", "EP", "LP", "UKG", "R&B", "2-STEP", "DNB", "D&B"}
+
+    def _pal(w):
+        if w.upper() in siglas:
+            return w.upper()
+        return "-".join(p[:1].upper() + p[1:].lower() for p in w.split("-"))
+    return " ".join(_pal(w) for w in genero.split(" "))
 
 # Encabezados para pedir la pagina. SIN "br" (Brotli): desde oct-2026 deejay.de
 # responde comprimido en Brotli si lo anunciamos y, si el servidor no tiene la
@@ -188,27 +307,60 @@ def _parse_deejay(soup: BeautifulSoup, page_url: str) -> dict:
     #   <div class="pd-styles" itemprop="genre"><a class="style-main">House</a><a class="style-sub">..</a>
     #   <a class="track"><b class="track-pos">A1</b>..<span class="track-title">Titulo</span></a>
     #   <div class="kaufen"><span class="price">11,56 &euro;</span>
+    titulo_de_h1 = False
     h1 = soup.find(attrs={"itemprop": "inalbum name"}) or soup.select_one("h1.pd-title")
     if h1:
         t = _clean(h1.get_text())
         if t and len(t) < 200:
-            out["titulo"] = t
-    if not out.get("artista"):
-        h2 = soup.select_one("h2.artist")
-        if h2:
-            nombres = [_clean(a.get_text()) for a in h2.find_all("a")] or [_clean(h2.get_text())]
-            nombres = [n for n in nombres if n]
-            if nombres:
-                out["artista"] = " / ".join(nombres)
-    if not out.get("sello"):
-        ml = soup.select_one("span.musiclabel")
-        if ml:
-            nombre = ml.find("a")
-            cat = ml.find("strong")
-            partes = [_clean(nombre.get_text()) if nombre else None, _clean(cat.get_text()) if cat else None]
-            sello = " ".join(p for p in partes if p)
-            if sello and len(sello) < 100:
-                out["sello"] = sello      # "Sello CAT001", como siempre se guardo
+            out["titulo"] = t           # completo: "Tema A / Tema B" y "15/16/17" quedan enteros
+            titulo_de_h1 = True
+    # El h2.artist de ESTE disco es el que va pegado al h1 del titulo (la pagina tiene
+    # otros h2.artist de discos recomendados). Se lee el texto tal cual, con sus
+    # separadores ("Speed X Frequency", "Stardust / Pepe Bradock"), sin el boton
+    # "add artist to watchlist".
+    h2 = None
+    _h1t = soup.select_one("h1.pd-title")
+    if _h1t:
+        _prev = _h1t.find_previous_sibling("h2")
+        if _prev is not None and "artist" in (_prev.get("class") or []):
+            h2 = _prev
+    h2 = h2 or soup.select_one("h2.artist")
+    if h2:
+        import copy as _copy
+        _h2 = _copy.copy(h2)
+        for _x in _h2.select(".addartist, .watchIt"):
+            _x.decompose()
+        nombre = _clean(_h2.get_text(" "))
+        if nombre and len(nombre) < 200:
+            # El encabezado manda sobre el og:title: con varios artistas el og se lee mal.
+            out["artista"] = nombre
+    # Sello y catalogo POR SEPARADO (como el Drop Hunter, decision de Facundo nov-2026):
+    #   <span class="musiclabel"><strong>CAT001</strong><br><a>Sello</a></span>
+    # Respaldo: el JSON-LD de la pagina (brand = sello, mpn = catalogo).
+    ml = soup.select_one("span.musiclabel")
+    if ml:
+        nombre = ml.find("a")
+        cat = ml.find("strong")
+        if nombre and _clean(nombre.get_text()) and len(_clean(nombre.get_text())) < 100:
+            out["sello"] = _clean(nombre.get_text())
+        if cat and _clean(cat.get_text()) and len(_clean(cat.get_text())) < 60:
+            out["catalogo"] = _clean(cat.get_text())
+    if not ml or not out.get("catalogo"):
+        import json as _json
+        for sc in soup.find_all("script", attrs={"type": "application/ld+json"}):
+            try:
+                ld = _json.loads(sc.string or sc.get_text() or "")
+            except Exception:
+                continue
+            for obj in (ld if isinstance(ld, list) else [ld]):
+                if not isinstance(obj, dict) or obj.get("@type") != "Product":
+                    continue
+                marca = obj.get("brand")
+                marca = marca.get("name") if isinstance(marca, dict) else marca
+                if marca and not ml:
+                    out["sello"] = _clean(str(marca))
+                if obj.get("mpn") and not out.get("catalogo"):
+                    out["catalogo"] = _clean(str(obj.get("mpn")))
     pr = soup.select_one("div.kaufen span.price") or soup.select_one(".kaufen .price")
     if pr:
         val = _to_float(pr.get_text(" "))
@@ -227,7 +379,7 @@ def _parse_deejay(soup: BeautifulSoup, page_url: str) -> dict:
             out["formato"] = '7"'
         elif medio.startswith("10inch"):
             out["formato"] = '10"'
-    bloque_gen = soup.find(attrs={"itemprop": "genre"})
+    bloque_gen = soup.select_one("div.pd-styles") or soup.find(attrs={"itemprop": "genre"})
     if bloque_gen:
         links = bloque_gen.select("a.style-main, a.style-sub") or bloque_gen.find_all("a")
         generos = []
@@ -237,21 +389,44 @@ def _parse_deejay(soup: BeautifulSoup, page_url: str) -> dict:
                 generos.append(g)
         if generos:
             out["genero"] = " - ".join(generos[:6])
-    lineas, lados = [], set()
-    for a in soup.select("a.track"):
+    # Tracks: SOLO los de este disco. Los de "Combina con" (otros discos recomendados)
+    # tambien son a.track, pero su id es tipTrack_<otro> o playTrack_<otro id>.
+    _m_id = re.search(r"__(\d+)(?:/|$)", meta.get("og:url") or page_url or "")
+    disco_id = _m_id.group(1) if _m_id else None
+    anclas = soup.select("a.track")
+    if disco_id and any((a.get("id") or "").startswith(f"playTrack_{disco_id}_") for a in anclas):
+        anclas = [a for a in anclas if (a.get("id") or "").startswith(f"playTrack_{disco_id}_")]
+    else:
+        anclas = [a for a in anclas if not (a.get("id") or "").startswith("tipTrack_")]
+    tracks, ids_vistos = [], set()
+    for a in anclas:
         tit = a.select_one(".track-title")
         if not tit:
             continue
-        pos = a.select_one(".track-pos")
-        lado = (_clean(pos.get_text()) if pos else None) or str(len(lineas) + 1)
-        if lado in lados:
+        clave = a.get("id") or f"n{len(tracks)}"
+        if clave in ids_vistos:
             continue
-        lados.add(lado)
+        ids_vistos.add(clave)
         txt = _clean(tit.get_text())
-        if txt:
-            lineas.append(f"{lado}. {txt}")
-    if lineas:
-        out["tracklist"] = "\n".join(lineas[:20])
+        if not txt:
+            continue
+        pos = a.select_one(".track-pos")
+        lado = _clean(pos.get_text()) if pos else None
+        artista, titulo = _split_artist_title(txt)
+        tracks.append({"lado": lado, "artista": artista or None, "titulo": titulo})
+    if tracks:
+        tracks = tracks[:20]
+        _fix_duplicate_sides(tracks)
+        _fix_swapped_tracks(tracks, out.get("artista") or "")
+        # Disco de UN artista: deejay trae solo el titulo de cada tema -> artista del disco
+        if out.get("artista") and out["artista"].strip().lower() not in _VARIOS:
+            for t in tracks:
+                if not t.get("artista"):
+                    t["artista"] = out["artista"]
+        for i, t in enumerate(tracks):
+            t["posicion"] = i
+        out["tracks"] = tracks
+        out["tracklist"] = armar_tracklist_texto(tracks)
 
     # ---- Precio desde meta tags (mas confiable que el texto) ----
     # Deejay/OpenGraph suele exponer product:price:amount
@@ -353,7 +528,7 @@ def _parse_deejay(soup: BeautifulSoup, page_url: str) -> dict:
             out["anio"] = _to_int(m.group(1))
 
     # ---- Genero (de los chips/links de categoria) ----
-    if not out.get("genero"):
+    if not out.get("genero") and not soup.select_one("h1.pd-title"):
         genres = []
         # Tomar links a /m_<Cat>/sm_News/substyles_X o /m_<Cat>/sm_News al final del producto
         for link in soup.find_all("a", href=re.compile(r"/m_[^/]+/sm_News(?:/substyles_\d+)?$")):
@@ -393,8 +568,19 @@ def _parse_deejay(soup: BeautifulSoup, page_url: str) -> dict:
             out["tracklist"] = "\n".join(uniq[:20])
 
     # ---- Limpieza final: titulo con "/" residual ----
-    if out.get("titulo") and "/" in out["titulo"]:
+    if out.get("titulo") and "/" in out["titulo"] and not titulo_de_h1:
         out["titulo"] = _clean(out["titulo"].split("/")[0])
+
+    # Sello que vino del og:title como "Sello CAT001": separar el catalogo si lo tenemos
+    if out.get("sello") and out.get("catalogo") and out["sello"].endswith(" " + out["catalogo"]):
+        out["sello"] = _clean(out["sello"][: -len(out["catalogo"])])
+
+    if out.get("genero"):
+        out["genero"] = generos_mayuscula_inicial(out["genero"])
+    # Lo mismo que el Drop Hunter: disco de deejay = nuevo, y precio de venta sugerido
+    out.setdefault("condicion", "Nuevo / Sellado")
+    if out.get("costo_eur") and not out.get("precio_uyu"):
+        out["precio_uyu"] = precio_sugerido_uyu(out["costo_eur"])
 
     # ---- Formato: refinar si dice "Vinyl" generico (solo en la web vieja: la nueva
     # trae el formato en <span class="medium"> y buscar '12"' en toda la pagina

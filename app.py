@@ -53,7 +53,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.63"
+APP_VERSION = "6.64"
 import metrics
 import auth
 import mailer
@@ -2140,9 +2140,12 @@ def register_routes(app: Flask) -> None:
                 titulo=prefill.get("titulo"),
                 sello=prefill.get("sello"),
                 anio=prefill.get("anio"),
-                formato="Vinyl",  # tienda de vinilos: siempre por defecto
+                formato=prefill.get("formato") or "Vinyl",  # 7"/10" si deejay lo dice
                 pais=prefill.get("pais"),
                 genero=prefill.get("genero"),
+                tags=prefill.get("catalogo"),
+                condicion=(prefill.get("condicion") if prefill.get("condicion") in CONDICIONES_DISCO else None),
+                precio_uyu=prefill.get("precio_uyu") or None,
                 tracklist=prefill.get("tracklist"),
                 cover_url=prefill.get("cover_url"),
                 cover_local=prefill.get("cover_local"),
@@ -2920,12 +2923,16 @@ def register_routes(app: Flask) -> None:
                                     cover_local = convertir_cover_a_webp(os.path.join(covers_dir, cl))
                             except Exception:
                                 cover_local = None  # la portada la agrega despues; no frenar por eso
-                        for k in ("artista", "titulo", "sello", "anio", "genero", "formato", "costo_eur"):
+                        for k in ("artista", "titulo", "sello", "catalogo", "anio", "genero", "formato",
+                                  "costo_eur", "precio_uyu", "condicion"):
                             if data.get(k) not in (None, ""):
                                 disc_fields[k] = data.get(k)
                         if data.get("tracklist"):
                             disc_fields["tracklist"] = data.get("tracklist")
-                            url_tracks = parse_tracklist_text(data.get("tracklist"))
+                            # Los tracks ya vienen armados del lector (lado, artista y titulo
+                            # separados, como el Drop Hunter); si no, se parte el texto.
+                            url_tracks = ([dict(t) for t in data["tracks"]] if data.get("tracks")
+                                          else parse_tracklist_text(data.get("tracklist")))
                     else:
                         errores.append(f"URL: {result.error}")
                         if not files:
@@ -3069,6 +3076,8 @@ def register_routes(app: Flask) -> None:
                 anio=_i("anio"), formato=_s("formato") or "Vinyl", genero=_s("genero"),
                 tags=_s("catalogo"), precio_uyu=float(_i("precio_uyu") or 0),
                 costo_eur=_f("costo_eur") or 0.0, envio_eur=0.0,
+                condicion=(_s("condicion") if _s("condicion") in CONDICIONES_DISCO else None),
+                source_url=(info.get("source_url") or None),
                 cover_local=cover_local or None,
                 fecha_ingreso=now_uy(),
             )
@@ -3109,6 +3118,7 @@ def register_routes(app: Flask) -> None:
             "disc_combo_review.html",
             prefill=prefill, tracks=tracks, videos=videos,
             cover_local=cover_local, info=info, tc=Setting.get_tc(),
+            condiciones=CONDICIONES_DISCO,
         )
 
     @app.route("/admin/discs/new/from-invoice", methods=["GET", "POST"])
@@ -7410,7 +7420,7 @@ def register_routes(app: Flask) -> None:
             artista=(artista or "Various")[:200], titulo=(titulo or "Sin título")[:300],
             sello=((data.get("sello") or data.get("label") or "").strip() or None),
             anio=_i("anio") or _i("year"),
-            genero=((data.get("genero") or data.get("genre") or "").strip() or None),
+            genero=(scraper.generos_mayuscula_inicial((data.get("genero") or data.get("genre") or "").strip()) or None),
             formato=((data.get("formato") or data.get("format") or "").strip() or "Vinyl"),
             pais=((data.get("pais") or "").strip() or None),
             tags=((data.get("catalogo") or data.get("catalog") or data.get("tags") or "").strip() or None),

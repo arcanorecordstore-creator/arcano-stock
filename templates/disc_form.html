@@ -375,6 +375,7 @@
                 </div>
                 <div class="form-field">
                     <label for="condicion">Condicion</label>
+                    {% if mode == 'new' and disc.tags %}<input type="hidden" name="tags" value="{{ disc.tags }}">{% endif %}
                     <select id="condicion" name="condicion">
                         <option value="">— Sin especificar —</option>
                         {% for c in condiciones %}

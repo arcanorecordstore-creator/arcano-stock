@@ -38,6 +38,10 @@
                 <label>Cat&aacute;logo<input type="text" name="catalogo" value="{{ prefill.catalogo or '' }}"></label>
                 <label>Precio (UYU)<input type="number" name="precio_uyu" value="{{ prefill.precio_uyu or '' }}"></label>
                 <label>Costo (EUR)<input type="number" step="0.01" name="costo_eur" value="{{ prefill.costo_eur or '' }}"></label>
+                <label>Condici&oacute;n<select name="condicion">
+                    <option value="">&mdash; Sin especificar &mdash;</option>
+                    {% for c in condiciones or [] %}<option value="{{ c }}" {% if prefill.condicion == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+                </select></label>
             </div>
             {% if cover_local %}
             <div class="combo-rev-cover">
