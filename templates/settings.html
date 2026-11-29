@@ -446,6 +446,17 @@
 
             <div class="form-row">
                 <div class="form-field">
+                    <label for="ficha_info_envios">Ficha &middot; &laquo;Env&iacute;os y entregas&raquo; <span class="form-field-hint">(desplegable debajo del precio; un rengl&oacute;n por tema)</span></label>
+                    <textarea id="ficha_info_envios" name="ficha_info_envios" rows="4">{{ ficha_info_envios or '' }}</textarea>
+                </div>
+                <div class="form-field">
+                    <label for="ficha_info_cambios">Ficha &middot; &laquo;Cambios y devoluciones&raquo;</label>
+                    <textarea id="ficha_info_cambios" name="ficha_info_cambios" rows="4">{{ ficha_info_cambios or '' }}</textarea>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="form-field">
                     <label for="public_instagram">Instagram <span class="form-field-hint">(handle sin @)</span></label>
                     <input type="text" id="public_instagram" name="public_instagram" value="{{ public_instagram or '' }}" placeholder="arcanorecordstore">
                 </div>

@@ -13381,3 +13381,37 @@ a.public-tag:hover { color: var(--text-1); }
 /* El fondo con la tapa difuminada arranca arriba de todo de la pagina y quedaba
    pintado ENCIMA de la barra de anuncio, la de crear cuenta y "Volver al catalogo". */
 .public-anuncio-bar, .public-cuenta-bar, .public-back { position: relative; z-index: 2; }
+
+/* ===== Ficha: info de compra (diseno B) + generos mas visibles (v6.71) ===== */
+.ficha-info { margin: 18px 0 8px; }
+.fi-tarjs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fi-tarj { background: var(--bg-1); border: 1px solid var(--border-1); border-radius: 12px; padding: 12px 13px; min-width: 0; }
+.fi-tarj svg { width: 20px; height: 20px; color: #E9D1AF; display: block; margin-bottom: 8px; }
+.fi-tarj b { display: block; font-size: 13.5px; font-weight: 600; color: var(--text-1); margin-bottom: 3px; overflow-wrap: anywhere; }
+.fi-tarj span { display: block; font-size: 12.5px; color: var(--text-3); line-height: 1.4; }
+.fi-accs { margin-top: 12px; }
+.fi-acc { border-top: 1px solid var(--border-1); }
+.fi-acc:last-child { border-bottom: 1px solid var(--border-1); }
+.fi-acc summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 13px 2px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-2); }
+.fi-acc summary::-webkit-details-marker { display: none; }
+.fi-acc summary::after { content: "+"; color: #E9D1AF; font-size: 17px; line-height: 1; transition: transform .2s ease; }
+.fi-acc[open] summary::after { transform: rotate(45deg); }
+.fi-acc summary:focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
+.fi-acc-b { padding: 0 2px 14px; color: var(--text-3); font-size: 13.5px; line-height: 1.55; }
+.fi-acc-b p { margin: 0 0 6px; }
+.fi-acc-b a { color: var(--text-1); text-decoration: underline; text-underline-offset: 3px; }
+.fi-historia { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 11px 15px; cursor: pointer;
+    background: transparent; border: 1px solid #E9D1AF; color: #E9D1AF; border-radius: 10px;
+    font: inherit; font-size: 11.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; transition: opacity .2s ease; }
+.fi-historia:hover { opacity: .8; }
+.fi-historia:disabled { opacity: .5; cursor: wait; }
+html[data-theme="light"] .fi-tarj svg, html[data-theme="light"] .fi-acc summary::after { color: #3D3033; }
+html[data-theme="light"] .fi-historia { border-color: #3D3033; color: #3D3033; }
+/* Generos: mas grandes y llamativos */
+.public-disc-generos .public-disc-tags { gap: 8px; }
+.public-disc-generos .public-tag { font-size: 14px; font-weight: 500; padding: 7px 15px; border-radius: 999px;
+    background: rgba(233, 209, 175, .14); border: 1px solid rgba(233, 209, 175, .45); color: #E9D1AF; }
+.public-disc-generos .public-tag:hover { background: #E9D1AF; color: #3D3033; }
+html[data-theme="light"] .public-disc-generos .public-tag { background: rgba(61, 48, 51, .08); border-color: rgba(61, 48, 51, .35); color: #3D3033; }
+html[data-theme="light"] .public-disc-generos .public-tag:hover { background: #3D3033; color: #FFF7EC; }

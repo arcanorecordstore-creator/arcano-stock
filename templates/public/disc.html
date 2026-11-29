@@ -406,7 +406,67 @@
         </div>
 
         {% if disc.mostrar_preorder or (disc.estado == "Disponible" and disc.stock > 0) %}
-        <p class="public-disc-trust">&#128666; Env&iacute;o a todo Uruguay o retiro en Pocitos &middot; eleg&iacute;s c&oacute;mo pagar al finalizar la compra</p>
+        {# Info de compra (diseno B elegido por Facundo, nov-2026): 4 tarjetas que se leen
+           de un vistazo + desplegables para lo largo. Textos editables en Ajustes. #}
+        {% set _cond_txt = {
+            'Nuevo / Sellado': 'Nunca se abrió',
+            'Usado - Mint': 'Como nuevo, sin uso visible',
+            'Usado - Excelente (NM)': 'Casi como nuevo',
+            'Usado - Muy Bueno (VG+)': 'Marcas leves, suena muy bien',
+            'Usado - Bueno (VG)': 'Uso visible, suena bien',
+        } %}
+        <section class="ficha-info" aria-label="Env&iacute;o, retiro y pago">
+            <div class="fi-tarjs">
+                <div class="fi-tarj">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="17.5" r="1.6"/><circle cx="17" cy="17.5" r="1.6"/></svg>
+                    <b>Montevideo ${{ envio_mvd_costo }}</b>
+                    <span>Gratis desde {{ envio_mvd_gratis_desde }} discos</span>
+                </div>
+                <div class="fi-tarj">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+                    <b>Retiro gratis</b>
+                    <span>En Pocitos, coordinamos</span>
+                </div>
+                <div class="fi-tarj">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/></svg>
+                    <b>Pag&aacute; como quieras</b>
+                    <span>{% if mp_activo %}Transferencia o Mercado Pago{% else %}Transferencia o coordinamos{% endif %}</span>
+                </div>
+                <div class="fi-tarj">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>
+                    {% if disc.condicion and not disc.es_mystery_box %}
+                    <b>{{ disc.condicion }}</b>
+                    <span>{{ _cond_txt.get(disc.condicion, 'Revisado antes de entregarlo') }}</span>
+                    {% else %}
+                    <b>Revisado</b>
+                    <span>Antes de entregarlo</span>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="fi-accs">
+                <details class="fi-acc">
+                    <summary>Env&iacute;os y entregas</summary>
+                    <div class="fi-acc-b">{% for linea in ficha_info_envios.splitlines() if linea.strip() %}<p>{{ linea }}</p>{% endfor %}</div>
+                </details>
+                <details class="fi-acc">
+                    <summary>Cambios y devoluciones</summary>
+                    <div class="fi-acc-b">{% for linea in ficha_info_cambios.splitlines() if linea.strip() %}<p>{{ linea }}</p>{% endfor %}</div>
+                </details>
+                {% if whatsapp or instagram %}
+                <details class="fi-acc">
+                    <summary>&iquest;Necesit&aacute;s ayuda?</summary>
+                    <div class="fi-acc-b"><p>Escribinos y te respondemos:
+                        {% if whatsapp %}<a href="https://wa.me/{{ whatsapp }}?text={{ ('Hola! Te consulto por este disco: ' ~ disc.artista ~ ' - ' ~ disc.titulo)|urlencode }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}{% if whatsapp and instagram %} o {% endif %}{% if instagram %}<a href="https://instagram.com/{{ instagram }}" target="_blank" rel="noopener">Instagram (@{{ instagram }})</a>{% endif %}.</p></div>
+                </details>
+                {% endif %}
+            </div>
+            {% if not disc.es_mystery_box %}
+            <button type="button" class="fi-historia" data-historia-url="{{ url_for('public_disc_story_png', disc_id=disc.id) }}" data-historia-nombre="arcano-{{ disc.id }}.png">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>
+                <span>Compartir en historia</span>
+            </button>
+            {% endif %}
+        </section>
         {% endif %}
 
         {% if disc.descripcion_publica and not disc.es_mystery_box %}
@@ -554,6 +614,36 @@
 
 <script>
 (function () {
+    // ---- Compartir en historia: baja la imagen del disco y la comparte (en el celular
+    // abre el menu de compartir, con Instagram); en la compu la descarga ----
+    var hb = document.querySelector('.fi-historia');
+    if (hb && !hb._init) {
+        hb._init = true;
+        hb.addEventListener('click', function () {
+            var lbl = hb.querySelector('span'), orig = lbl.textContent;
+            lbl.textContent = 'Armando la imagen...';
+            hb.disabled = true;
+            fetch(hb.dataset.historiaUrl).then(function (r) {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.blob();
+            }).then(function (blob) {
+                var file = new File([blob], hb.dataset.historiaNombre, { type: 'image/png' });
+                if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                    return navigator.share({ files: [file] }).catch(function () {});
+                }
+                var a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = hb.dataset.historiaNombre;
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+            }).catch(function () {
+                alert('No se pudo armar la imagen. Prob\u00e1 de nuevo en un rato.');
+            }).then(function () {
+                lbl.textContent = orig;
+                hb.disabled = false;
+            });
+        });
+    }
     // ---- Share button ----
     var btn = document.querySelector('.public-share-btn');
     if (btn) {

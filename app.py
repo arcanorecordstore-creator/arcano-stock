@@ -53,7 +53,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.70"
+APP_VERSION = "6.71"
 import metrics
 import auth
 import mailer
@@ -1130,6 +1130,19 @@ def _lock_checkout(clave):
                     _checkout_locks.pop(k, None)
             _checkout_locks[clave] = lk
         return lk
+
+
+# Textos de "Envios y entregas" y "Cambios" de la ficha (se pueden cambiar en Ajustes)
+FICHA_INFO_ENVIOS_DEFAULT = (
+    "Montevideo: te lo llevamos a domicilio por $50 (gratis desde 3 discos). La entrega se "
+    "coordina por mensaje y, si se puede, es el mismo día.\n"
+    "Interior: por agencia, el envío lo pagás al recibir.\n"
+    "Retiro en Pocitos: sin costo, coordinamos día y hora."
+)
+FICHA_INFO_CAMBIOS_DEFAULT = (
+    "Cada disco se revisa antes de entregarlo, por eso no hacemos cambios ni devoluciones. "
+    "Si tenés alguna duda sobre el estado de un disco, preguntanos antes de comprarlo."
+)
 
 
 def _calcular_envio_uyu(entrega_tipo, n_discos):
@@ -3489,6 +3502,35 @@ def register_routes(app: Flask) -> None:
             story_default=_story.variante_por_defecto(disc),
             story_nombre=_story.nombre_archivo(disc),
         )
+
+    _story_pub_hits: dict = {}
+
+    @app.route("/disco/<int:disc_id>/historia.png")
+    def public_disc_story_png(disc_id: int):
+        """La misma imagen de story de Instagram, para que un CLIENTE comparta el disco
+        desde la ficha ("Compartir en historia"). Solo discos publicados; con tope por
+        conexion (generar la imagen gasta CPU)."""
+        import time as _t
+        import story as _story
+        from flask import send_file
+        ip = _client_ip()
+        ahora = _t.time()
+        marcas = [x for x in _story_pub_hits.get(ip, []) if ahora - x < 600]
+        if len(marcas) >= 20:
+            return "Demasiadas historias seguidas. Proba en un rato.", 429
+        marcas.append(ahora)
+        _story_pub_hits[ip] = marcas
+        if len(_story_pub_hits) > 5000:
+            _story_pub_hits.clear()
+        disc = Disc.query.get_or_404(disc_id)
+        if disc.oculto_web or disc.estado not in ("Disponible", "Pre-order", "Encargo", "Vendido"):
+            return "", 404
+        png = _story.generar_story(disc, _story.variante_por_defecto(disc),
+                                   app.config["COVERS_DIR"], app.static_folder)
+        resp = send_file(io.BytesIO(png), mimetype="image/png",
+                         download_name=_story.nombre_archivo(disc))
+        resp.headers["Cache-Control"] = "public, max-age=600"
+        return resp
 
     @app.route("/admin/discs/<int:disc_id>/story.png")
     @auth.admin_required
@@ -7769,6 +7811,8 @@ def register_routes(app: Flask) -> None:
             public_about_curaduria=Setting.get("public_about_curaduria", ""),
             public_about_como_funciona=Setting.get("public_about_como_funciona", ""),
             public_envios=Setting.get("public_envios", ""),
+            ficha_info_envios=Setting.get("ficha_info_envios", "") or FICHA_INFO_ENVIOS_DEFAULT,
+            ficha_info_cambios=Setting.get("ficha_info_cambios", "") or FICHA_INFO_CAMBIOS_DEFAULT,
             public_instagram=Setting.get("public_instagram", ""),
             public_whatsapp=Setting.get("public_whatsapp", ""),
             analytics_snippet=Setting.get("analytics_snippet", ""),
@@ -8088,6 +8132,11 @@ def register_routes(app: Flask) -> None:
             "card_tamano": Setting.get("public_card_tamano", "mediano"),
             "mp_activo": mp.activo(),
             "mp_recargo_pct": mp.recargo_pct(),
+            # Info de compra en la ficha (diseno B, nov-2026): textos editables en Ajustes
+            "ficha_info_envios": Setting.get("ficha_info_envios", "") or FICHA_INFO_ENVIOS_DEFAULT,
+            "ficha_info_cambios": Setting.get("ficha_info_cambios", "") or FICHA_INFO_CAMBIOS_DEFAULT,
+            "envio_mvd_costo": ENVIO_MVD_COSTO,
+            "envio_mvd_gratis_desde": ENVIO_MVD_GRATIS_DESDE,
             "transferencia_activa": Setting.get("transferencia_activa", "0") == "1",
             "transferencia_datos": Setting.get("transferencia_datos", ""),
             # Mystery Box: precios por cantidad (para la card, la ficha y el carrito).
@@ -11450,6 +11499,8 @@ def register_routes(app: Flask) -> None:
             "public_about_curaduria",
             "public_about_como_funciona",
             "public_envios",
+            "ficha_info_envios",
+            "ficha_info_cambios",
             "public_instagram",
             "public_whatsapp",
             "public_grid_columnas",
