@@ -53,7 +53,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.67"
+APP_VERSION = "6.68"
 import metrics
 import auth
 import mailer
@@ -8729,6 +8729,15 @@ def register_routes(app: Flask) -> None:
             _ai = _parse_int(_a, None)
             if _ai is not None:
                 anio_sel.append(_ai)
+        # Rango de anios "Desde / Hasta" (como Cyberwax, nov-2026). Fuera de rango = sin filtro.
+        anio_desde = _parse_int(request.args.get("anio_desde"), None)
+        anio_hasta = _parse_int(request.args.get("anio_hasta"), None)
+        if anio_desde is not None and not (1900 <= anio_desde <= 2100):
+            anio_desde = None
+        if anio_hasta is not None and not (1900 <= anio_hasta <= 2100):
+            anio_hasta = None
+        if anio_desde is not None and anio_hasta is not None and anio_desde > anio_hasta:
+            anio_desde, anio_hasta = anio_hasta, anio_desde
 
         def _decada(anio):
             if not anio:
@@ -8798,6 +8807,10 @@ def register_routes(app: Flask) -> None:
         if anio_sel:
             _aset = set(anio_sel)
             discs = [d for d in discs if d.anio in _aset]
+        if anio_desde is not None:
+            discs = [d for d in discs if d.anio and d.anio >= anio_desde]
+        if anio_hasta is not None:
+            discs = [d for d in discs if d.anio and d.anio <= anio_hasta]
         if nuevos_dias:
             _desde = datetime.now() - timedelta(days=nuevos_dias)
             # Novedades = lo que entro y se puede comprar (los agotados no son novedad)
@@ -8843,7 +8856,8 @@ def register_routes(app: Flask) -> None:
         _sin_filtros_base = (not any([q, sellos_sel, genero_sel, tags_sel, formato_sel,
                                  pais_sel, decada_sel, anio_sel, con_sample, condicion_sel, sale_sel,
                                  nuevos_dias, estado_sel, staff_sel, recomendados_sel])
-                        and precio_min is None and precio_max is None)
+                        and precio_min is None and precio_max is None
+                        and anio_desde is None and anio_hasta is None)
         if es_diggear:
             # Diggear con lo ya filtrado. Solo lo que se puede pedir (sin agotados).
             import random as _random
@@ -8868,7 +8882,9 @@ def register_routes(app: Flask) -> None:
                                          (recomendados_sel, "Tus recomendaciones"),
                                          (nuevos_dias, "Recién llegados")) if f]
                 _otros = any([q, sellos_sel, genero_sel, tags_sel, formato_sel, pais_sel, decada_sel,
-                              anio_sel, con_sample, condicion_sel, estado_sel])                     or precio_min is not None or precio_max is not None
+                              anio_sel, con_sample, condicion_sel, estado_sel]) \
+                    or precio_min is not None or precio_max is not None \
+                    or anio_desde is not None or anio_hasta is not None
                 if len(_solos) == 1 and not _otros:
                     lista_titulo = _solos[0]
                 elif q and not any([sellos_sel, genero_sel, tags_sel]):
@@ -9002,7 +9018,11 @@ def register_routes(app: Flask) -> None:
             con_sample, precio_min is not None, precio_max is not None,
             bool(anio_sel), bool(condicion_sel), sale_sel,
             bool(nuevos_dias), bool(estado_sel), staff_sel, recomendados_sel,
+            anio_desde is not None, anio_hasta is not None,
         ])
+        # Botones de decada del filtro Anio: 70s ... 20s, con cuantos discos tiene cada una
+        decadas_botones = [(f"{dd}s", f"{str(dd)[2:]}s", decadas_count.get(f"{dd}s", 0))
+                           for dd in (1970, 1980, 1990, 2000, 2010, 2020)]
 
         # Secciones de la home: solo en pagina 1, sin filtros ni busqueda
         destacados = []
@@ -9131,6 +9151,9 @@ def register_routes(app: Flask) -> None:
             filtro_precio_max=precio_max,
             anios=anios,
             filtro_anios=anio_sel,
+            decadas_botones=decadas_botones,
+            filtro_anio_desde=anio_desde,
+            filtro_anio_hasta=anio_hasta,
             condiciones=[("nuevo", "Nuevo", condiciones_count.get("nuevo", 0)),
                          ("usado", "Usado", condiciones_count.get("usado", 0))],
             filtro_condiciones=condicion_sel,

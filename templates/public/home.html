@@ -336,20 +336,29 @@
                sello elegido (ej. desde una ficha), se mantiene al usar los otros filtros. #}
             {% for s in filtro_sellos %}<input type="hidden" name="sello" value="{{ s }}">{% endfor %}
             {% if anios %}
+            {# Anio: botones por decada (70s ... 20s) + rango Desde / Hasta #}
+            {% set _n_anio = filtro_decadas|length + filtro_anios|length + (1 if filtro_anio_desde is not none else 0) + (1 if filtro_anio_hasta is not none else 0) %}
             <div class="filtro-menu" data-filtro-menu>
-                <button type="button" class="filtro-menu-btn{% if filtro_anios|length %} is-activo{% endif %}" aria-expanded="false" aria-haspopup="true">
-                    <span>A&ntilde;o</span>{% if filtro_anios|length %}<span class="filtro-menu-n">{{ filtro_anios|length }}</span>{% endif %}
+                <button type="button" class="filtro-menu-btn{% if _n_anio %} is-activo{% endif %}" aria-expanded="false" aria-haspopup="true">
+                    <span>A&ntilde;o</span>{% if _n_anio %}<span class="filtro-menu-n">{{ _n_anio }}</span>{% endif %}
                     <svg class="filtro-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
                 </button>
-                <div class="filtro-menu-panel">
-                    <div class="filter-checks">
-                        {% for a, cnt in anios %}
-                        <label class="filter-check">
-                            <input type="checkbox" name="anio" value="{{ a }}" {% if a in filtro_anios %}checked{% endif %}>
-                            <span>{{ a }}</span><span class="filter-count">{{ cnt }}</span>
+                <div class="filtro-menu-panel filtro-anio-panel">
+                    <div class="filtro-decadas">
+                        {% for valor, nombre, cnt in decadas_botones %}
+                        <label class="filtro-decada{% if not cnt and valor not in filtro_decadas %} is-disabled{% endif %}" title="{{ cnt }} disco{{ '' if cnt == 1 else 's' }}">
+                            <input type="checkbox" name="decada" value="{{ valor }}" {% if valor in filtro_decadas %}checked{% endif %}{% if not cnt and valor not in filtro_decadas %} disabled{% endif %}>
+                            <span>{{ nombre }}</span>
                         </label>
                         {% endfor %}
                     </div>
+                    {% for a in filtro_anios %}<input type="hidden" name="anio" value="{{ a }}">{% endfor %}
+                    <div class="filter-price-row">
+                        <input type="number" name="anio_desde" class="filter-price-input" placeholder="Desde" value="{{ filtro_anio_desde if filtro_anio_desde is not none else '' }}" min="1900" max="2100" step="1" inputmode="numeric" aria-label="A&ntilde;o desde">
+                        <span class="filter-price-sep">&mdash;</span>
+                        <input type="number" name="anio_hasta" class="filter-price-input" placeholder="Hasta" value="{{ filtro_anio_hasta if filtro_anio_hasta is not none else '' }}" min="1900" max="2100" step="1" inputmode="numeric" aria-label="A&ntilde;o hasta">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm filtro-precio-ok">Aplicar</button>
                 </div>
             </div>
             {% endif %}
@@ -599,7 +608,7 @@
 
 {% else %}
 <div class="public-empty">
-    {% if filtro_q or filtro_sellos or filtro_generos or filtro_tags or filtro_formatos or filtro_paises or filtro_decadas or filtro_con_sample or filtro_precio_min is not none or filtro_precio_max is not none or filtro_anios or filtro_condiciones or filtro_sale or filtro_nuevos or filtro_estados or filtro_staff or filtro_recomendados %}
+    {% if filtro_q or filtro_sellos or filtro_generos or filtro_tags or filtro_formatos or filtro_paises or filtro_decadas or filtro_con_sample or filtro_precio_min is not none or filtro_precio_max is not none or filtro_anios or filtro_anio_desde is not none or filtro_anio_hasta is not none or filtro_condiciones or filtro_sale or filtro_nuevos or filtro_estados or filtro_staff or filtro_recomendados %}
         <p>No encontramos discos con esos filtros.</p>
         <a href="{{ url_for('home') }}" class="btn btn-ghost">Ver todo el catalogo</a>
     {% else %}
