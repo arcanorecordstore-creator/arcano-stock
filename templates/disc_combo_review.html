@@ -55,7 +55,7 @@
     <section class="videorev-card">
         <h2 class="videorev-title">Tracks ({{ tracks|length }})</h2>
         <p class="videorev-sub">
-            {% if videos %}Cada track con su video de sample. El que emparej&oacute; solo ya viene elegido; cambialo si hace falta.{% else %}Sin videos: se crean los tracks del tracklist, sin sample.{% endif %}
+            {% if videos %}Cada track con su sample (el audio de deejay.de o tu video). El que emparej&oacute; solo ya viene elegido; cambialo si hace falta.{% else %}Sin audios ni videos: se crean los tracks del tracklist, sin sample.{% endif %}
         </p>
         <input type="hidden" name="track_count" value="{{ tracks|length }}">
         <div class="videorev-tracks">
@@ -71,7 +71,7 @@
                     </div>
                     {% if videos %}
                     <div class="combo-rev-sample">
-                        <label class="combo-rev-sample-lbl">Video de sample:</label>
+                        <label class="combo-rev-sample-lbl">Sample:</label>
                         <select class="combo-sample-sel" name="track_sample_{{ loop.index0 }}" data-track="{{ loop.index0 }}">
                             <option value="" data-url="">&mdash; sin sample &mdash;</option>
                             {% for v in videos %}

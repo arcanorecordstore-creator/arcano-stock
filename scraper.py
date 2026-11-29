@@ -131,6 +131,36 @@ def _fix_duplicate_sides(tracks):
         vistos.add(s)
 
 
+def deejay_audio_url(disco_id, letra):
+    """Direccion del MP3 de muestra de un tema (la misma que arma el reproductor de
+    deejay: /streamit/<penultimo digito>/<ultimo digito>/<id><letra>.mp3)."""
+    d = str(disco_id)
+    return f"https://www.deejay.de/streamit/{d[-2]}/{d[-1]}/{d}{letra}.mp3"
+
+
+MAX_AUDIO_BYTES = 30 * 1024 * 1024
+
+
+def download_audio(url, dest_path):
+    """Baja el MP3 de muestra de un tema. Devuelve True si quedo un audio valido.
+    Desde Render deejay suele bloquearlo (Cloudflare): para eso esta el boton de
+    favoritos, que lo baja el Chrome de Facundo."""
+    try:
+        sc = cloudscraper.create_scraper(
+            browser={"browser": "chrome", "platform": "windows", "desktop": True})
+        r = sc.get(url, timeout=REQUEST_TIMEOUT,
+                   headers={"User-Agent": USER_AGENT, "Referer": "https://www.deejay.de/"})
+        ct = (r.headers.get("content-type") or "").lower()
+        if r.status_code != 200 or not ct.startswith("audio") or len(r.content) < 10000 \
+                or len(r.content) > MAX_AUDIO_BYTES:
+            return False
+        with open(dest_path, "wb") as fh:
+            fh.write(r.content)
+        return True
+    except Exception:
+        return False
+
+
 def armar_tracklist_texto(tracks):
     """Lineas 'A1. Artista - Titulo' (o 'A1. Titulo' sin artista), como las arma la API
     del Drop Hunter."""
@@ -413,7 +443,13 @@ def _parse_deejay(soup: BeautifulSoup, page_url: str) -> dict:
         pos = a.select_one(".track-pos")
         lado = _clean(pos.get_text()) if pos else None
         artista, titulo = _split_artist_title(txt)
-        tracks.append({"lado": lado, "artista": artista or None, "titulo": titulo})
+        tr = {"lado": lado, "artista": artista or None, "titulo": titulo}
+        # Audio de muestra de deejay: playTrack_<disco>_<letra> -> /streamit/.../<disco><letra>.mp3
+        _ma = re.match(r"playTrack_(\d+)_([a-z0-9]+)$", a.get("id") or "")
+        if _ma:
+            tr["dj_audio_key"] = _ma.group(2)
+            tr["dj_audio_url"] = deejay_audio_url(_ma.group(1), _ma.group(2))
+        tracks.append(tr)
     if tracks:
         tracks = tracks[:20]
         _fix_duplicate_sides(tracks)

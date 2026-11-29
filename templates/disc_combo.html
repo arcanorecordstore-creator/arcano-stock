@@ -35,7 +35,8 @@
                 <div>
                     <span class="combo-importado-tag">&#10003; P&aacute;gina recibida de deejay.de</span>
                     <strong class="combo-importado-tit">{{ _d.artista or '?' }} &mdash; {{ _d.titulo or 'Sin t&iacute;tulo'|safe }}</strong>
-                    <span class="combo-importado-sub">{{ _d.sello or '' }}{% if _d.catalogo %} &middot; {{ _d.catalogo }}{% endif %} &middot; {{ (_d.tracks or [])|length }} tema{{ '' if (_d.tracks or [])|length == 1 else 's' }}{% if not importado.cover_local %} &middot; <em>sin portada (subila despu&eacute;s)</em>{% endif %}</span>
+                    {% set _con_audio = (_d.tracks or [])|selectattr('sample_local')|list|length %}
+                    <span class="combo-importado-sub">{{ _d.sello or '' }}{% if _d.catalogo %} &middot; {{ _d.catalogo }}{% endif %} &middot; {{ (_d.tracks or [])|length }} tema{{ '' if (_d.tracks or [])|length == 1 else 's' }} &middot; {% if _con_audio %}{{ _con_audio }} con audio{% else %}<em>sin audios</em>{% endif %}{% if not importado.cover_local %} &middot; <em>sin portada (subila despu&eacute;s)</em>{% endif %}</span>
                     <span class="combo-hint">Si quer&eacute;s, sum&aacute; los videos abajo. Despu&eacute;s toc&aacute; el bot&oacute;n de abajo para revisar y crear la ficha.</span>
                 </div>
             </div>
@@ -99,7 +100,7 @@
 </style>
 <section class="upload-card combo-bm">
     <h2 class="combo-bm-tit">Bot&oacute;n &laquo;Enviar a Arcano&raquo; para Chrome</h2>
-    <p class="combo-hint">deejay.de bloquea a los programas, as&iacute; que a veces el link no se puede leer desde ac&aacute;. Con este bot&oacute;n, tu Chrome le manda a la web la p&aacute;gina del disco que ya ten&eacute;s abierta, con la portada (igual que el del Drop Hunter).</p>
+    <p class="combo-hint">deejay.de bloquea a los programas, as&iacute; que a veces el link no se puede leer desde ac&aacute;. Con este bot&oacute;n, tu Chrome le manda a la web la p&aacute;gina del disco que ya ten&eacute;s abierta, con la portada y el <strong>audio de cada tema</strong> (queda como sample de la ficha). Si ya lo instalaste antes, <strong>volv&eacute; a instalarlo</strong> para que traiga los audios.</p>
     <p><a class="btn btn-primary combo-bm-btn" href="{{ bookmarklet_href }}" onclick="alert('Arrastr&aacute; este bot&oacute;n a la barra de favoritos de Chrome (no lo toques ac&aacute;).'); return false;">&#128191; Enviar a Arcano</a></p>
     <ol class="combo-bm-pasos">
         <li>Si no ves la barra de favoritos: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>.</li>

@@ -53,7 +53,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.65"
+APP_VERSION = "6.66"
 import metrics
 import auth
 import mailer
@@ -2854,6 +2854,8 @@ def register_routes(app: Flask) -> None:
         from difflib import SequenceMatcher
         usados = set()
         for tr in tracks:
+            if tr.get("sample_local"):
+                continue          # ya tiene su audio (ej. el de deejay)
             obj_t = _norm_nombre(tr.get("titulo"))
             obj_f = _norm_nombre(f"{tr.get('artista', '')} {tr.get('titulo', '')}")
             mejor_i, mejor = None, 0.0
@@ -3007,8 +3009,38 @@ def register_routes(app: Flask) -> None:
                 # 3) Definir los tracks y emparejar los videos
                 if url_tracks:
                     tracks = url_tracks
+                    # Audio de muestra de deejay para cada tema: si vino con el boton de
+                    # favoritos ya esta; si no, se intenta bajar desde aca (desde Render
+                    # deejay suele bloquearlo: ahi conviene el boton).
+                    if url and not importado:
+                        import time as _t_aud
+                        import uuid as _uuid_aud
+                        _t0 = _t_aud.time()
+                        for tr in tracks:
+                            if tr.get("sample_local") or not tr.get("dj_audio_url"):
+                                continue
+                            if _t_aud.time() - _t0 > 60:
+                                break
+                            _tmp = os.path.join(app.config["SAMPLES_DIR"], f"tmp_{_uuid_aud.uuid4().hex[:12]}.mp3")
+                            os.makedirs(app.config["SAMPLES_DIR"], exist_ok=True)
+                            if scraper.download_audio(tr["dj_audio_url"], _tmp):
+                                tr["sample_local"] = _guardar_audio_deejay(_tmp)
+                            else:
+                                try:
+                                    os.remove(_tmp)
+                                except OSError:
+                                    pass
+                                break     # si deejay bloquea uno, bloquea todos
                     tracks, usados = _emparejar_videos_tracks(tracks, videos)
                     sin_asignar = [v for i, v in enumerate(videos) if i not in usados]
+                    # Los audios de deejay aparecen como opcion de sample en la revision
+                    for tr in tracks:
+                        if tr.get("sample_local") and tr.get("dj_audio_key") \
+                                and not any(v.get("sample_local") == tr["sample_local"] for v in videos):
+                            videos.append({"sample_local": tr["sample_local"],
+                                           "archivo": f"deejay {tr.get('lado') or ''}".strip(),
+                                           "titulo": tr.get("titulo"), "artista": tr.get("artista")})
+                        tr.pop("dj_audio_url", None)
                 else:
                     # Sin tracklist de URL: cada video es un track (flujo video clasico)
                     tracks = [{
@@ -7417,6 +7449,32 @@ def register_routes(app: Flask) -> None:
         except Exception:
             pass
 
+    def _guardar_audio_deejay(src_path):
+        """Pasa el MP3 de muestra de deejay (~6 MB, 320k) a m4a 128k (~2,5 MB) en la
+        carpeta de samples. Devuelve el nombre del sample (o None). Si ffmpeg falla,
+        queda el MP3 tal cual (suena igual)."""
+        import uuid as _uuid
+        import video as _video
+        samples_dir = app.config["SAMPLES_DIR"]
+        os.makedirs(samples_dir, exist_ok=True)
+        base = f"deejay_{_uuid.uuid4().hex[:12]}"
+        dest = os.path.join(samples_dir, base + ".m4a")
+        try:
+            ok, _err = _video.extract_audio_from_path(src_path, dest, timeout_s=60)
+        except Exception:
+            ok = False
+        if ok:
+            try:
+                os.remove(src_path)
+            except OSError:
+                pass
+            return base + ".m4a"
+        try:
+            os.replace(src_path, os.path.join(samples_dir, base + ".mp3"))
+            return base + ".mp3"
+        except OSError:
+            return None
+
     def _bookmarklet_href():
         """El javascript: del boton de favoritos, con la direccion de esta web y la clave."""
         from urllib.parse import quote as _q
@@ -7431,12 +7489,19 @@ def register_routes(app: Flask) -> None:
               "var a=document.querySelector('a[href*=\"/images/xl/\"]');"
               "var src=a?a.href:((document.querySelector('meta[property=\"og:image\"]')||{}).content||'');"
               "var blob=null;"
+              "try{w.document.write('<p style=\"font:16px sans-serif;padding:24px\">Enviando el disco a Arcano (pagina, portada y audios)...</p>');}catch(e){}"
               "if(src){try{var r=await fetch(src,{credentials:'include'});var ct=r.headers.get('content-type')||'';if(r.ok&&ct.indexOf('image')===0){blob=await r.blob();}}catch(e){}}"
+              "var audios=[];var ou=((document.querySelector('meta[property=\"og:url\"]')||{}).content||location.href).match(/__(\\d+)/);var did=ou?ou[1]:null;"
+              "if(did){var vis={};var ts=document.querySelectorAll('a.track[id^=\"playTrack_'+did+'_\"]');"
+              "for(var j=0;j<ts.length&&audios.length<20;j++){var key=ts[j].id.split('_').pop();if(vis[key]){continue;}vis[key]=1;"
+              "try{var ar=await fetch('/streamit/'+did.substr(did.length-2,1)+'/'+did.substr(did.length-1,1)+'/'+did+key+'.mp3',{credentials:'include'});"
+              "var act=ar.headers.get('content-type')||'';if(ar.ok&&act.indexOf('audio')===0){var ab=await ar.blob();if(ab.size>10000){audios.push([key,ab]);}}}catch(e){}}}"
               "var f=document.createElement('form');f.method='POST';f.action=A+'/api/deejay/importar';f.enctype='multipart/form-data';f.target='arcanoAlta';f.style.display='none';"
               "function addFile(n,b,fn){var i=document.createElement('input');i.type='file';i.name=n;var dt=new DataTransfer();dt.items.add(new File([b],fn,{type:b.type||'application/octet-stream'}));i.files=dt.files;f.appendChild(i);}"
               "function addTxt(n,v){var i=document.createElement('input');i.type='hidden';i.name=n;i.value=v;f.appendChild(i);}"
               "addFile('pagina',new Blob([html],{type:'text/html'}),'pagina.html');"
               "if(blob){addFile('cover',blob,'cover.jpg');}"
+              "for(var q=0;q<audios.length;q++){addFile('audio_'+audios[q][0],audios[q][1],audios[q][0]+'.mp3');}"
               "addTxt('url',location.href.split('#')[0]);addTxt('k',K);"
               "document.body.appendChild(f);f.submit();f.remove();"
               "}catch(e){if(w){w.close();}alert('Arcano: no se pudo enviar ('+e+')');}"
@@ -7491,6 +7556,23 @@ def register_routes(app: Flask) -> None:
                         info["cover_local"] = convertir_cover_a_webp(os.path.join(covers_dir, fn))
             except Exception:
                 info["cover_local"] = None
+        # Audios de muestra de cada tema (los bajo el Chrome de Facundo)
+        if res.ok:
+            for tr in (info["data"].get("tracks") or []):
+                k = tr.get("dj_audio_key")
+                af = request.files.get(f"audio_{k}") if k else None
+                if not af:
+                    continue
+                try:
+                    tmp = os.path.join(app.config["SAMPLES_DIR"], f"tmp_{_sec.token_hex(8)}.mp3")
+                    os.makedirs(app.config["SAMPLES_DIR"], exist_ok=True)
+                    af.save(tmp)
+                    if 10000 < os.path.getsize(tmp) <= scraper.MAX_AUDIO_BYTES:
+                        tr["sample_local"] = _guardar_audio_deejay(tmp)
+                    else:
+                        os.remove(tmp)
+                except Exception:
+                    pass
         with open(os.path.join(app.config["IMPORTS_DIR"], f"{imp_id}.json"), "w", encoding="utf-8") as fh:
             _json.dump(info, fh, ensure_ascii=False)
         return redirect(url_for("disc_new_combo", importado=imp_id), code=303)
