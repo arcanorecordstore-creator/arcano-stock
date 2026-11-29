@@ -13415,3 +13415,8 @@ html[data-theme="light"] .fi-historia { border-color: #3D3033; color: #3D3033; }
 .public-disc-generos .public-tag:hover { background: #E9D1AF; color: #3D3033; }
 html[data-theme="light"] .public-disc-generos .public-tag { background: rgba(61, 48, 51, .08); border-color: rgba(61, 48, 51, .35); color: #3D3033; }
 html[data-theme="light"] .public-disc-generos .public-tag:hover { background: #3D3033; color: #FFF7EC; }
+
+/* ===== Ficha: en la compu las tarjetas de envio/pago van debajo de la portada (v6.73) ===== */
+.fi-tarjs-pc { margin-top: 20px; }
+@media (max-width: 800px) { .fi-tarjs-pc { display: none; } }
+@media (min-width: 801px) { .fi-tarjs-movil { display: none; } }
