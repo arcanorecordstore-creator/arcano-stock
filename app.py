@@ -53,7 +53,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.66"
+APP_VERSION = "6.67"
 import metrics
 import auth
 import mailer
@@ -11505,6 +11505,11 @@ def register_routes(app: Flask) -> None:
                 _m = _re.search(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", value)
                 value = _m.group(0).lower() if _m else ""
             # Umami: link para compartir (se muestra adentro del admin). Solo https.
+            # WhatsApp de la tienda: se guarda listo para wa.me (59894442477), lo escriba
+            # como lo escriba (094442477, +598 94 442 477...). Con el 0 adelante los
+            # botones de WhatsApp de la web no abrian el chat.
+            elif key == "public_whatsapp":
+                value = _wa_numero(value) if value.strip() else ""
             elif key == "umami_share_url":
                 import re as _re
                 value = value if _re.match(r"^https://[^\s\"'<>]{4,400}$", value) else ""
