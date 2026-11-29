@@ -161,6 +161,18 @@
         <span class="conta-row-value">+ {{ fmt_uyu(conta.ingresos_uyu) }}</span>
         <span class="conta-row-detail">{{ conta.unidades_vendidas }} copias &middot; {{ conta.titulos_vendidos }} titulos</span>
     </div>
+    {% if conta.giftcards_vendidas_uyu or conta.giftcards_usadas_uyu %}
+    <div class="conta-row conta-row-aporte">
+        <span class="conta-row-label">&#8627; gift cards vendidas</span>
+        <span class="conta-row-value">+ {{ fmt_uyu(conta.giftcards_vendidas_uyu) }}</span>
+        <span class="conta-row-detail">cuentan como venta el d&iacute;a que se pagan (ya incluido arriba)</span>
+    </div>
+    <div class="conta-row conta-row-aporte">
+        <span class="conta-row-label">&#8627; pagado con gift card</span>
+        <span class="conta-row-value">&minus; {{ fmt_uyu(conta.giftcards_usadas_uyu) }}</span>
+        <span class="conta-row-detail">discos pagados con gift card: esa plata ya entr&oacute; al venderla (ya descontado arriba)</span>
+    </div>
+    {% endif %}
     {% if conta.ingresos_personal_uyu > 0 %}
     <div class="conta-row conta-row-aporte">
         <span class="conta-row-label">&#8627; de tu coleccion personal</span>

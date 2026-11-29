@@ -111,9 +111,14 @@ def _bloque_cobro(reserva, subtotal):
     (el cliente pagaba $1.441 y el mail decia $1.300)."""
     envio = float(getattr(reserva, "envio_costo_uyu", 0) or 0)
     recargo = float(getattr(reserva, "recargo_mp", 0) or 0)
-    total = float(getattr(reserva, "total_final", 0) or 0) or (float(subtotal or 0) + envio)
+    gc_desc = float(getattr(reserva, "giftcard_descuento_uyu", 0) or 0)
+    total = (float(getattr(reserva, "total_final", 0) or 0) if hasattr(reserva, "total_final")
+             else (float(subtotal or 0) + envio))
     t, h = [], []
-    if envio > 0 or recargo > 0:
+    if gc_desc > 0:
+        t.append(f"  Pagado con gift card: - $ {_money(gc_desc)} UYU")
+        h.append(f'<p style="margin:2px 0;color:#bbb;">Pagado con gift card: &minus; $ {_money(gc_desc)} UYU</p>')
+    if envio > 0 or recargo > 0 or gc_desc > 0:
         t.append(f"  Discos:  $ {_money(subtotal)} UYU")
         h.append(f'<p style="margin:2px 0;color:#bbb;">Discos: $ {_money(subtotal)} UYU</p>')
     if envio > 0:
@@ -618,7 +623,9 @@ def _lista_cliente(filas, etiqueta="Tu pedido"):
 def _totales_cliente(reserva, subtotal):
     envio = float(getattr(reserva, "envio_costo_uyu", 0) or 0)
     recargo = float(getattr(reserva, "recargo_mp", 0) or 0)
-    total = float(getattr(reserva, "total_final", 0) or 0) or (float(subtotal or 0) + envio)
+    gc_desc = float(getattr(reserva, "giftcard_descuento_uyu", 0) or 0)
+    total = (float(getattr(reserva, "total_final", 0) or 0) if hasattr(reserva, "total_final")
+             else (float(subtotal or 0) + envio))
     et = getattr(reserva, "entrega_tipo", None)
 
     def linea(k, v, grande=False):
@@ -630,13 +637,16 @@ def _totales_cliente(reserva, subtotal):
 
     filas = []
     if et == "montevideo":
-        filas.append(linea("Env&iacute;o", f"$ {_money(envio)}" if envio > 0 else "Gratis (3 discos o m&aacute;s)"))
+        filas.append(linea("Env&iacute;o", f"$ {_money(envio)}" if envio > 0 else (
+            "Gratis (con gift card)" if gc_desc > 0 else "Gratis (3 discos o m&aacute;s)")))
     elif et == "interior":
         filas.append(linea("Env&iacute;o", "Lo cobra la agencia"))
     elif envio > 0:
         filas.append(linea("Env&iacute;o", f"$ {_money(envio)}"))
     if recargo > 0:
         filas.append(linea("Recargo Mercado Pago", f"$ {_money(recargo)}"))
+    if gc_desc > 0:
+        filas.append(linea("Pagado con gift card", f"&minus; $ {_money(gc_desc)}"))
     if filas:   # con envio o recargo se muestra el detalle; si no, solo el total
         filas.insert(0, linea("Discos", f"$ {_money(subtotal)}"))
     filas.append(linea("Total", f"$ {_money(total)} UYU", grande=True))

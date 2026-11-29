@@ -1,0 +1,163 @@
+{% extends "public/base.html" %}
+
+{% block title %}Gift cards &middot; Arcano Record Store{% endblock %}
+{% block meta_description %}Regal&aacute; vinilos: gift cards de Arcano Record Store. Eleg&iacute;s el monto, te llega por mail en PDF y no vence.{% endblock %}
+
+{% block content %}
+<span data-no-player hidden></span>
+
+<section class="gc-page">
+    <header class="gc-head">
+        <span class="gc-eyebrow">Regal&aacute; vinilos</span>
+        <h1 class="gc-title">Gift cards</h1>
+        <p class="gc-lead">Eleg&iacute;s el monto y a nombre de qui&eacute;n va. Apenas se confirma el pago te llega por mail un PDF con el c&oacute;digo, listo para imprimir o mandar por WhatsApp. Se usa en la web al pagar, <strong>no vence</strong> y si sobra saldo queda para la pr&oacute;xima.</p>
+    </header>
+
+    {% if not mp_activo and not transferencia_activa %}
+    <p class="gc-aviso">Por ahora las gift cards se venden por mensaje. Escribinos{% if whatsapp %} por <a href="https://wa.me/{{ whatsapp }}?text={{ 'Hola! Quiero comprar una gift card de Arcano.'|urlencode }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}{% if instagram %} o por <a href="https://instagram.com/{{ instagram }}" target="_blank" rel="noopener">Instagram</a>{% endif %}.</p>
+    {% else %}
+    <form method="post" action="{{ url_for('public_giftcards') }}" enctype="multipart/form-data" class="gc-grid" id="gc-form">
+        <div class="gc-form">
+            <fieldset class="gc-fs">
+                <legend class="gc-paso">Monto</legend>
+                <div class="gc-montos">
+                    {% for m in montos %}
+                    <label class="gc-monto"><input type="radio" name="monto" value="{{ m }}" {% if form.monto == m|string %}checked{% endif %}><span>$ {{ '{:,.0f}'.format(m).replace(',', '.') }}</span></label>
+                    {% endfor %}
+                    <label class="gc-monto"><input type="radio" name="monto" value="otro" {% if form.monto == 'otro' %}checked{% endif %}><span>Otro monto</span></label>
+                </div>
+                <div class="form-field gc-otro" id="gc-otro"{% if form.monto != 'otro' %} hidden{% endif %}>
+                    <label for="monto_otro">&iquest;Cu&aacute;nto? <span class="form-field-hint">(entre $ {{ '{:,.0f}'.format(minimo).replace(',', '.') }} y $ {{ '{:,.0f}'.format(maximo).replace(',', '.') }})</span></label>
+                    <input type="number" id="monto_otro" name="monto_otro" min="{{ minimo }}" max="{{ maximo }}" step="50" inputmode="numeric" value="{{ form.monto_otro or '' }}" placeholder="2000">
+                </div>
+                <p class="form-field-hint">Como referencia, la mayor&iacute;a de los discos sale entre $ 1.100 y $ 1.500.</p>
+            </fieldset>
+
+            <fieldset class="gc-fs">
+                <legend class="gc-paso">Para qui&eacute;n es</legend>
+                <div class="checkout-row">
+                    <div class="form-field">
+                        <label for="para">Nombre de quien la recibe</label>
+                        <input type="text" id="para" name="para" required minlength="2" maxlength="120" value="{{ form.para or '' }}" placeholder="Va en el PDF">
+                    </div>
+                    <div class="form-field">
+                        <label for="de_parte">De parte de <span class="form-field-hint">(opcional)</span></label>
+                        <input type="text" id="de_parte" name="de_parte" maxlength="120" value="{{ form.de_parte or '' }}" placeholder="Tu nombre o el de varios">
+                    </div>
+                </div>
+            </fieldset>
+
+            <fieldset class="gc-fs">
+                <legend class="gc-paso">Tus datos</legend>
+                <div class="form-field">
+                    <label for="nombre">Tu nombre</label>
+                    <input type="text" id="nombre" name="nombre" required minlength="2" maxlength="120" autocomplete="name" value="{{ form.nombre or '' }}">
+                </div>
+                <div class="checkout-row">
+                    <div class="form-field">
+                        <label for="email">Email <span class="form-field-hint">(ac&aacute; te llega la gift card)</span></label>
+                        <input type="email" id="email" name="email" required autocomplete="email" inputmode="email" value="{{ form.email or '' }}" placeholder="tu@email.com">
+                    </div>
+                    <div class="form-field">
+                        <label for="whatsapp">Celular <span class="form-field-hint">(opcional)</span></label>
+                        <input type="tel" id="whatsapp" name="whatsapp" autocomplete="tel" inputmode="tel" value="{{ form.whatsapp or '' }}" pattern="(?:0[\s\-.]*9(?:[\s\-.]*\d){7}|\+[\s\-.]*598[\s\-.]*9(?:[\s\-.]*\d){7})" maxlength="20" placeholder="094442477">
+                    </div>
+                </div>
+            </fieldset>
+
+            <fieldset class="gc-fs ck-pago">
+                <legend class="gc-paso">C&oacute;mo pag&aacute;s</legend>
+                <div class="pago-metodos">
+                    {% if transferencia_activa %}
+                    <label class="pago-metodo">
+                        <input type="radio" name="metodo" value="transferencia" {% if form.metodo == 'transferencia' or (not form.metodo) %}checked{% endif %}>
+                        <span class="pago-metodo-body"><strong>Transferencia bancaria</strong><small>Transfer&iacute;s y sub&iacute;s el comprobante. Te mandamos la gift card cuando confirmamos el pago.</small></span>
+                    </label>
+                    {% endif %}
+                    {% if mp_activo %}
+                    <label class="pago-metodo">
+                        <input type="radio" name="metodo" value="mercadopago" {% if form.metodo == 'mercadopago' or (not form.metodo and not transferencia_activa) %}checked{% endif %}>
+                        <span class="pago-metodo-body"><strong>Mercado Pago</strong><small>Pag&aacute;s al instante y te llega enseguida (monto + {{ mp_recargo_pct|round|int }}%).</small></span>
+                    </label>
+                    {% endif %}
+                </div>
+                {% if transferencia_activa %}
+                <div class="pago-transfer" id="gc-transfer">
+                    <div class="pago-transfer-label">Cuenta para transferir</div>
+                    <pre class="pago-transfer-cuenta">{{ transferencia_datos }}</pre>
+                    <div class="form-field" style="margin-top:12px;">
+                        <label for="comprobante">Comprobante <span class="form-field-hint">(imagen o PDF &middot; obligatorio)</span></label>
+                        <input type="file" id="comprobante" name="comprobante" accept="image/*,application/pdf">
+                    </div>
+                </div>
+                {% endif %}
+            </fieldset>
+        </div>
+
+        <aside class="gc-side">
+            <div class="gc-card" aria-hidden="true">
+                <div class="gc-card-top">
+                    <img src="{{ url_for('static', filename='brand/logo-primary-blanco.png') }}" alt="" class="gc-card-logo">
+                    <span class="gc-card-tag">Gift card</span>
+                </div>
+                <div class="gc-card-monto" id="gc-prev-monto">$ 3.000</div>
+                <div class="gc-card-para"><span>Para</span><b id="gc-prev-para">&mdash;</b></div>
+                <div class="gc-card-para" id="gc-prev-de-wrap" hidden><span>De</span><b id="gc-prev-de"></b></div>
+                <div class="gc-card-cod">ARC-&bull;&bull;&bull;&bull;-&bull;&bull;&bull;&bull;</div>
+            </div>
+            <div class="gc-total">
+                <span>Total a pagar</span>
+                <strong id="gc-total">$ 3.000</strong>
+            </div>
+            <p class="gc-total-nota" id="gc-total-nota" hidden>Incluye el {{ mp_recargo_pct|round|int }}% de Mercado Pago.</p>
+            <button type="submit" class="btn btn-primary gc-submit" id="gc-submit">Comprar gift card</button>
+        </aside>
+    </form>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    var form = document.getElementById('gc-form');
+    if (!form || form._gcInit) return;
+    form._gcInit = true;
+    var pct = {{ (mp_recargo_pct or 0)|float }};
+    var otro = document.getElementById('gc-otro'), otroIn = document.getElementById('monto_otro');
+    var transfer = document.getElementById('gc-transfer');
+    function pesos(n) { return '$ ' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+    function monto() {
+        var r = form.querySelector('input[name=monto]:checked');
+        if (!r) return 0;
+        if (r.value === 'otro') return parseFloat(otroIn.value || '0') || 0;
+        return parseFloat(r.value) || 0;
+    }
+    function refrescar() {
+        var r = form.querySelector('input[name=monto]:checked');
+        if (otro) otro.hidden = !(r && r.value === 'otro');
+        var m = monto();
+        document.getElementById('gc-prev-monto').textContent = m ? pesos(m) : '$ —';
+        var para = (document.getElementById('para').value || '').trim();
+        document.getElementById('gc-prev-para').textContent = para || '—';
+        var de = (document.getElementById('de_parte').value || '').trim();
+        document.getElementById('gc-prev-de-wrap').hidden = !de;
+        document.getElementById('gc-prev-de').textContent = de;
+        var met = form.querySelector('input[name=metodo]:checked');
+        var esMp = met && met.value === 'mercadopago';
+        var total = esMp ? m + Math.round(m * pct / 100) : m;
+        document.getElementById('gc-total').textContent = m ? pesos(total) : '$ —';
+        document.getElementById('gc-total-nota').hidden = !esMp;
+        if (transfer) transfer.hidden = !(met && met.value === 'transferencia');
+        document.getElementById('gc-submit').textContent = m ? ('Comprar gift card de ' + pesos(m)) : 'Comprar gift card';
+    }
+    form.addEventListener('input', refrescar);
+    form.addEventListener('change', refrescar);
+    form.addEventListener('submit', function () {
+        var b = document.getElementById('gc-submit');
+        setTimeout(function () { b.disabled = true; b.textContent = 'Procesando...'; }, 0);
+    });
+    refrescar();
+})();
+</script>
+{% endblock %}

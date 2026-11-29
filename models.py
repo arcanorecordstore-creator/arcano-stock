@@ -1206,6 +1206,11 @@ class Reserva(db.Model):
     mp_status = db.Column(db.String(30), nullable=True)  # approved / pending / rejected
     total_cobrado_uyu = db.Column(db.Float, nullable=True)  # total + recargo cobrado
 
+    # Gift card usada para pagar esta compra (parte o todo). El descuento es lo que se
+    # pago con la gift card; el resto (si hay) se cobra por el metodo elegido.
+    giftcard_id = db.Column(db.Integer, nullable=True, index=True)
+    giftcard_descuento_uyu = db.Column(db.Float, nullable=False, default=0.0)
+
     # Entrega / envio (solo en COMPRAS; las reservas a coordinar se arreglan por WhatsApp)
     entrega_tipo = db.Column(db.String(20), nullable=True)   # retiro / montevideo / interior
     envio_costo_uyu = db.Column(db.Float, nullable=False, default=0.0)
@@ -1295,7 +1300,8 @@ class Reserva(db.Model):
         Si la reserva ya esta Pagada (o Cancelada) no debe nada."""
         if self.estado != "Pendiente":
             return 0.0
-        return round(max(0.0, self.total_uyu - self.sena_cobrada_total), 2)
+        return round(max(0.0, self.total_uyu - self.sena_cobrada_total
+                             - (self.giftcard_descuento_uyu or 0)), 2)
 
     @property
     def cantidad_discos(self) -> int:
@@ -1307,20 +1313,31 @@ class Reserva(db.Model):
         return (self.total_uyu or 0) + (self.envio_costo_uyu or 0)
 
     @property
+    def total_a_pagar(self) -> float:
+        """Discos + envio, menos lo que se pago con gift card (lo que falta poner)."""
+        return round(max(0.0, (self.total_con_envio or 0) - (self.giftcard_descuento_uyu or 0)), 2)
+
+    @property
     def total_final(self) -> float:
         """Lo que el cliente paga de verdad: si pago por Mercado Pago, el total cobrado
-        (discos + envio + recargo); si no, discos + envio."""
+        (discos + envio + recargo, menos la gift card); si no, discos + envio menos la
+        gift card."""
         if (self.metodo_pago or "") == "mercadopago" and self.total_cobrado_uyu:
             return round(float(self.total_cobrado_uyu), 2)
-        return round(self.total_con_envio or 0, 2)
+        return self.total_a_pagar
 
     @property
     def recargo_mp(self) -> float:
         """Recargo de Mercado Pago incluido en el total cobrado (0 si no aplica)."""
         if (self.metodo_pago or "") == "mercadopago" and self.total_cobrado_uyu:
-            r = float(self.total_cobrado_uyu) - (self.total_con_envio or 0)
+            r = float(self.total_cobrado_uyu) - self.total_a_pagar
             return round(r, 2) if r > 0.5 else 0.0
         return 0.0
+
+    @property
+    def es_compra_giftcard(self) -> bool:
+        """True si esta reserva es la COMPRA de una gift card (no de discos)."""
+        return any(getattr(it, "giftcard_id", None) for it in self.items_efectivos)
 
     @property
     def entrega_label(self) -> str:
@@ -1367,6 +1384,8 @@ class ReservaItem(db.Model):
     # no le descuenta stock a nada.
     mbox_cantidad = db.Column(db.Integer, nullable=True)
     mbox_texto = db.Column(db.Text, nullable=True)
+    # Compra de una gift card: el item no es un disco, apunta a la gift card vendida.
+    giftcard_id = db.Column(db.Integer, nullable=True)
 
     reserva = db.relationship("Reserva", backref=db.backref(
         "items", cascade="all, delete-orphan"))
@@ -1386,6 +1405,11 @@ class ReservaItem(db.Model):
     def es_mystery_box(self) -> bool:
         """True si este item es una Mystery Box (caja curada, sin disco asignado)."""
         return self.mbox_cantidad is not None
+
+    @property
+    def es_gift_card(self) -> bool:
+        """True si este item es la compra de una gift card (no es un disco)."""
+        return self.giftcard_id is not None
 
     def to_dict(self) -> dict:
         return {
@@ -1465,6 +1489,90 @@ class EgresoRecurrente(db.Model):
 # ---------------------------------------------------------------------------
 
 # Tipos de movimiento y metodos de cobro de la caja
+# ---------------------------------------------------------------------------
+# Gift cards (v6.72). Decisiones de Facundo (nov-2026): cuentan como VENTA al venderse
+# (entran a caja e ingresos al pagarse); al usarlas, el disco figura vendido con su
+# precio y en caja/contabilidad una linea resta "pagado con gift card" (no se cuenta
+# dos veces). El saldo que sobra queda en el mismo codigo. No vencen.
+# ---------------------------------------------------------------------------
+GIFTCARD_MONTOS = [1500, 3000, 5000, 10000]
+GIFTCARD_MINIMO = 1000
+GIFTCARD_MAXIMO = 50000
+GIFTCARD_ESTADOS = ["pendiente", "activa", "agotada", "anulada"]
+_GC_ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # sin 0/O ni 1/I/L
+
+
+def generar_codigo_giftcard() -> str:
+    """Codigo nuevo e irrepetible tipo ARC-7K2M-9QXD (alta entropia: no se adivina)."""
+    import secrets
+    while True:
+        p = "".join(secrets.choice(_GC_ALFABETO) for _ in range(8))
+        cod = f"ARC-{p[:4]}-{p[4:]}"
+        if not GiftCard.query.filter_by(codigo=cod).first():
+            return cod
+
+
+def normalizar_codigo_giftcard(texto) -> str:
+    """'arc 7k2m 9qxd' -> 'ARC-7K2M-9QXD'. Tolera espacios, guiones y minusculas."""
+    import re
+    t = re.sub(r"[^A-Za-z0-9]", "", str(texto or "")).upper()
+    if t.startswith("ARC"):
+        t = t[3:]
+    if len(t) != 8:
+        return ""
+    return f"ARC-{t[:4]}-{t[4:]}"
+
+
+class GiftCard(db.Model):
+    __tablename__ = "gift_cards"
+
+    id = db.Column(db.Integer, primary_key=True)
+    codigo = db.Column(db.String(20), unique=True, nullable=False, index=True)
+    monto_inicial = db.Column(db.Float, nullable=False)
+    saldo = db.Column(db.Float, nullable=False, default=0.0)
+    estado = db.Column(db.String(12), nullable=False, default="pendiente", index=True)
+    # La compra: reserva especial (asi se cobra por MP / transferencia como un disco)
+    reserva_compra_id = db.Column(db.Integer, nullable=True, index=True)
+    cliente_id = db.Column(db.Integer, nullable=True)
+    comprador_nombre = db.Column(db.String(200), nullable=True)
+    comprador_email = db.Column(db.String(200), nullable=True)
+    para_nombre = db.Column(db.String(120), nullable=True)      # a nombre de quien (va en el PDF)
+    de_parte = db.Column(db.String(120), nullable=True)          # opcional, va en el PDF
+    metodo_pago = db.Column(db.String(20), nullable=True)        # como se pago la gift card
+    fecha_activacion = db.Column(db.DateTime, nullable=True)     # = fecha de la VENTA
+    creado = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    nota = db.Column(db.Text, nullable=True)
+
+    movimientos = db.relationship("GiftCardMovimiento", backref="gift_card",
+                                  order_by="GiftCardMovimiento.fecha", cascade="all, delete-orphan")
+
+    @property
+    def usado_uyu(self) -> float:
+        return round(max(0.0, (self.monto_inicial or 0) - (self.saldo or 0)), 2)
+
+    @property
+    def se_puede_usar(self) -> bool:
+        return self.estado == "activa" and (self.saldo or 0) > 0
+
+    def __repr__(self) -> str:
+        return f"<GiftCard {self.codigo} ${self.saldo}/{self.monto_inicial} {self.estado}>"
+
+
+class GiftCardMovimiento(db.Model):
+    """Historia del saldo de una gift card: carga (al venderse), uso (en una compra),
+    reintegro (si esa compra se cancela) y ajuste manual."""
+    __tablename__ = "gift_card_movimientos"
+
+    id = db.Column(db.Integer, primary_key=True)
+    gift_card_id = db.Column(db.Integer, db.ForeignKey("gift_cards.id", ondelete="CASCADE"),
+                             nullable=False, index=True)
+    tipo = db.Column(db.String(12), nullable=False)          # carga / uso / reintegro / ajuste
+    monto = db.Column(db.Float, nullable=False)
+    reserva_id = db.Column(db.Integer, nullable=True, index=True)
+    fecha = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    nota = db.Column(db.String(300), nullable=True)
+
+
 TIPOS_MOV_CAJA = ["ingreso", "egreso"]
 # Metodos de cobro (para los ingresos): como/donde entro la plata
 METODOS_PAGO_CAJA = ["mercadopago", "transferencia", "efectivo", "otro"]
@@ -1474,6 +1582,7 @@ METODOS_PAGO_CAJA_LABEL = {
     "transferencia": "Transferencia",
     "efectivo": "Efectivo",
     "otro": "Otro",
+    "giftcard": "Gift card",
 }
 
 
@@ -1548,6 +1657,8 @@ class MovimientoCaja(db.Model):
             "pedido": "Pedido",
             "gasto": "Gasto",
             "envio": "Envio",
+            "giftcard": "Gift card",
+            "giftcard_uso": "Pagado con gift card",
         }.get(self.origen or "manual", "Manual")
 
     @property
@@ -2334,6 +2445,9 @@ def _migrate_schema(app):
                 "cliente_ip": "VARCHAR(64)",
                 "cliente_ua": "VARCHAR(500)",
                 "meta_capi_enviado": "VARCHAR(60)",
+                # Gift cards (v6.72)
+                "giftcard_id": "INTEGER",
+                "giftcard_descuento_uyu": "FLOAT DEFAULT 0",
             }
             for _col, _ddl in _radds.items():
                 if _col not in _rcols:
@@ -2345,7 +2459,8 @@ def _migrate_schema(app):
         # Mystery Box (v5.32): columnas del item de caja curada en reserva_items
         if inspector.has_table("reserva_items"):
             _ricols = [c["name"] for c in inspector.get_columns("reserva_items")]
-            for _col, _ddl in {"mbox_cantidad": "INTEGER", "mbox_texto": "TEXT"}.items():
+            for _col, _ddl in {"mbox_cantidad": "INTEGER", "mbox_texto": "TEXT",
+                               "giftcard_id": "INTEGER"}.items():
                 if _col not in _ricols:
                     with db.engine.connect() as conn:
                         conn.execute(text(f"ALTER TABLE reserva_items ADD COLUMN {_col} {_ddl}"))

@@ -236,7 +236,20 @@ Montevideo, Uruguay</div>
         <div class="detail-card">
             <h2 class="detail-card-title">Discos de la reserva ({{ reserva.cantidad_discos }})</h2>
             {% for item in reserva.items_efectivos %}
-            {% if item.es_mystery_box %}
+            {% if item.giftcard_id %}
+            {% set _gci = gift_cards_items.get(item.giftcard_id) %}
+            <div class="reserva-item-row">
+                <div class="reserva-item-cover reserva-item-cover-empty">&#127873;</div>
+                <div class="reserva-item-body">
+                    <div class="reserva-item-title">{{ item.titulo_snap }}</div>
+                    <div class="reserva-item-meta">
+                        {% if _gci %}C&oacute;digo <strong>{{ _gci.codigo }}</strong> &middot; para {{ _gci.para_nombre or '—' }} &middot;
+                        {{ {'pendiente': 'se activa al marcar esta reserva Pagada', 'activa': 'activa, saldo $ ' ~ '{:,.0f}'.format(_gci.saldo or 0).replace(',', '.'), 'agotada': 'ya usada', 'anulada': 'anulada'}.get(_gci.estado, _gci.estado) }}
+                        &middot; <a href="{{ url_for('admin_giftcards') }}" class="link">Gift cards &rarr;</a>{% endif %}
+                    </div>
+                </div>
+            </div>
+            {% elif item.es_mystery_box %}
             <div class="reserva-item-row reserva-item-mbox">
                 <img src="{{ url_for('static', filename='brand/mystery-box.svg') }}" alt="" class="reserva-item-cover">
                 <div class="reserva-item-body">
@@ -337,12 +350,18 @@ Montevideo, Uruguay</div>
             {% endif %}
             {% endfor %}
 
+            {% if reserva.giftcard_descuento_uyu %}
             <div class="reserva-item-total">
-                <span>Total estimado</span>
-                <strong>$ {{ '{:,.0f}'.format(reserva.total_uyu).replace(',', '.') }} UYU</strong>
+                <span>Pagado con gift card</span>
+                <strong>&minus; $ {{ '{:,.0f}'.format(reserva.giftcard_descuento_uyu).replace(',', '.') }}</strong>
+            </div>
+            {% endif %}
+            <div class="reserva-item-total">
+                <span>{{ 'Falta cobrar' if reserva.giftcard_descuento_uyu else 'Total estimado' }}</span>
+                <strong>$ {{ '{:,.0f}'.format(reserva.total_a_pagar if reserva.giftcard_descuento_uyu else reserva.total_uyu).replace(',', '.') }} UYU</strong>
             </div>
 
-            {% if reserva.estado == 'Pendiente' and not tiene_mbox %}
+            {% if reserva.estado == 'Pendiente' and not tiene_mbox and not reserva.es_compra_giftcard %}
             {# Agregar discos a la reserva (el cliente pidio algo mas) #}
             <details class="reserva-agregar">
                 <summary class="ra-toggle"><span class="ra-plus" aria-hidden="true">+</span> Agregar discos a esta reserva <span class="ra-caret" aria-hidden="true">&#9662;</span></summary>

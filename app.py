@@ -44,6 +44,13 @@ from models import (
     MYSTERY_BOX_PRECIOS,
     mystery_box_precio,
     pedidos_ordenados,
+    GiftCard,
+    GiftCardMovimiento,
+    GIFTCARD_MONTOS,
+    GIFTCARD_MINIMO,
+    GIFTCARD_MAXIMO,
+    generar_codigo_giftcard,
+    normalizar_codigo_giftcard,
 )
 import vision
 import scraper
@@ -53,7 +60,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.73"
+APP_VERSION = "6.74"
 import metrics
 import auth
 import mailer
@@ -1160,7 +1167,9 @@ def _ga_purchase_items(reserva):
         for it in reserva.items_efectivos:
             nombre = f"{it.artista_snap or ''} - {it.titulo_snap or ''}".strip(" -")
             items.append({
-                "item_id": str(it.disc_id) if it.disc_id else ("mystery-box" if getattr(it, "es_mystery_box", False) else ""),
+                "item_id": str(it.disc_id) if it.disc_id else (
+                    "mystery-box" if getattr(it, "es_mystery_box", False)
+                    else ("gift-card" if getattr(it, "giftcard_id", None) else "")),
                 "item_name": nombre or "Disco",
                 "price": round(it.precio_uyu_snap or 0, 2),
                 "quantity": 1,
@@ -4750,7 +4759,7 @@ def register_routes(app: Flask) -> None:
     _CANALES_VENTA = [("web", "Web"), ("instagram", "Instagram"),
                       ("presencial", "Presencial"), ("otro", "Otro"), (None, "Sin definir")]
     _METODOS_VENTA = [("mercadopago", "Mercado Pago"), ("transferencia", "Transferencia"),
-                      ("efectivo", "Efectivo"), ("otro", "Otro"), (None, "Sin definir")]
+                      ("efectivo", "Efectivo"), ("giftcard", "Gift card"), ("otro", "Otro"), (None, "Sin definir")]
 
     def _ventas_maps():
         """Mapas desde las reservas: discos web, metodo y cliente por disco."""
@@ -5938,6 +5947,54 @@ def register_routes(app: Flask) -> None:
                     mov.metodo = metodo
                     actualizados += 1
 
+        # --- GIFT CARDS (v6.74). Decision de Facundo: la gift card es VENTA al venderse
+        # (entra a la caja ese dia). Al usarla, el disco igual figura vendido con su
+        # precio, y un egreso "Pagado con gift card" compensa esa parte: la misma plata
+        # no se cuenta dos veces. ---
+        def _sync_auto(key, tipo, fecha, monto, concepto, metodo, categoria, origen, origen_id):
+            nonlocal creados, actualizados
+            vigentes.add(key)
+            mov = existentes.get(key)
+            if mov is None:
+                db.session.add(MovimientoCaja(
+                    fecha=fecha, tipo=tipo, monto_uyu=monto, concepto=concepto[:300],
+                    metodo=metodo, categoria=categoria, origen=origen, origen_id=origen_id,
+                ))
+                creados += 1
+            elif not mov.manual_override:
+                if (_difiere(mov.monto_uyu, monto) or mov.fecha != fecha or mov.tipo != tipo
+                        or (mov.metodo or None) != (metodo or None)):
+                    mov.monto_uyu = monto
+                    mov.fecha = fecha
+                    mov.tipo = tipo
+                    mov.metodo = metodo
+                    mov.concepto = concepto[:300]
+                    mov.categoria = categoria
+                    actualizados += 1
+
+        try:
+            from models import GiftCard as _GC
+            for gc in _GC.query.filter(_GC.fecha_activacion.isnot(None), _GC.estado != "anulada").all():
+                _f = gc.fecha_activacion
+                _sync_auto(("giftcard", gc.id), "ingreso", _f.date() if hasattr(_f, "date") else _f,
+                           round(gc.monto_inicial or 0, 2), f"Gift card {gc.codigo} vendida",
+                           gc.metodo_pago if gc.metodo_pago in ("mercadopago", "transferencia", "efectivo") else None,
+                           "Gift card", "giftcard", gc.id)
+            for r in (Reserva.query.options(selectinload(Reserva.items))
+                      .filter(Reserva.giftcard_id.isnot(None), Reserva.giftcard_descuento_uyu > 0).all()):
+                if not (bool(r.pagado) or r.estado == "Pagada"):
+                    continue
+                _fv = [it.disc.fecha_venta for it in r.items if it.disc_id and it.disc and it.disc.fecha_venta]
+                _f = min(_fv) if _fv else (r.fecha_actualizacion or r.fecha)
+                # Con MP, la venta del disco figura como MP por el precio entero, pero MP
+                # solo cobro el resto: el egreso va como MP para no inflar "En MP".
+                _sync_auto(("giftcard_uso", r.id), "egreso", _f.date() if hasattr(_f, "date") else _f,
+                           round(r.giftcard_descuento_uyu or 0, 2), f"Pagado con gift card (pedido #{r.id})",
+                           "mercadopago" if r.metodo_pago == "mercadopago" else "giftcard",
+                           "Gift card", "giftcard_uso", r.id)
+        except Exception:
+            app.logger.exception("Caja: no se pudieron sincronizar las gift cards")
+
         # --- LIMPIEZA: auto-movimientos cuyo origen ya no existe/aplica ---
         borrados = 0
         for clave, mov in existentes.items():
@@ -6029,6 +6086,10 @@ def register_routes(app: Flask) -> None:
             (m.monto_uyu or 0) for m in movs
             if m.tipo == "ingreso" and not m.es_aporte
             and m.metodo == "mercadopago" and m.fecha and m.fecha > limite_mp
+        ) - sum(
+            (m.monto_uyu or 0) for m in movs
+            if m.origen == "giftcard_uso" and m.metodo == "mercadopago"
+            and m.fecha and m.fecha > limite_mp
         )
         # Solo restan los adelantos de la MISMA ventana de 30 dias (son los que cubren
         # esas ventas). Antes restaban todos los adelantos de la historia, incluso los ya
@@ -6104,6 +6165,10 @@ def register_routes(app: Flask) -> None:
                 key, label, orden = "sena", "Senas de reserva", 0.6
             elif m.origen == "envio":
                 key, label, orden = "envio", "Envios", 0.5
+            elif m.origen == "giftcard":
+                key, label, orden = "giftcard", "Gift cards vendidas", 0.7
+            elif m.origen == "giftcard_uso":
+                key, label, orden = "giftcard_uso", "Pagado con gift card", 0.8
             elif m.origen == "pedido":
                 key, label, orden = "pedido", "Pedidos", 1
             elif m.tipo == "ingreso" and m.es_aporte:
@@ -6144,6 +6209,8 @@ def register_routes(app: Flask) -> None:
                 return "Senas de reserva cobradas"
             if m.origen == "envio":
                 return "Envios cobrados"
+            if m.origen == "giftcard":
+                return "Gift cards vendidas"
             if m.es_aporte:
                 return "Aportes de capital (tu plata)"
             return "Otros ingresos que cargaste a mano"
@@ -6151,6 +6218,8 @@ def register_routes(app: Flask) -> None:
         def _buck_egr(m):
             if m.origen == "pedido":
                 return "Compras a Deejay (pedidos)"
+            if m.origen == "giftcard_uso":
+                return "Pagado con gift card (ya entr\u00f3 al venderla)"
             if m.origen == "gasto":
                 if m.categoria == CAT_RETIRO_PERSONAL:
                     return "Retiros personales (tu plata)"
@@ -8216,26 +8285,41 @@ def register_routes(app: Flask) -> None:
                     + sum(float(e["unit_price"]) for e in extras))
         if subtotal <= 0:
             return None
-        recargo = mp.calcular_recargo(subtotal)
-        items = [
-            {"title": f"{d.artista} - {d.titulo}", "quantity": 1,
-             "unit_price": float(_precio_a_cobrar(d) or 0)}
-            for d in discos_cobrables
-        ]
-        for e in extras:
-            items.append({"title": e["title"], "quantity": 1,
-                          "unit_price": float(e["unit_price"])})
-        if recargo > 0:
-            items.append({
-                "title": f"Recargo pago online ({mp.recargo_pct():.0f}%)",
-                "quantity": 1, "unit_price": float(recargo),
-            })
         envio = round(reserva.envio_costo_uyu or 0, 2)
-        if envio > 0:
-            items.append({
-                "title": "Envio en Montevideo",
-                "quantity": 1, "unit_price": float(envio),
-            })
+        _gc_desc = round(float(reserva.giftcard_descuento_uyu or 0), 2)
+        if _gc_desc > 0:
+            # Parte pagada con gift card: MP no acepta lineas negativas, asi que se cobra
+            # el resto en una sola linea (con el recargo sobre ese resto).
+            neto = round(subtotal + envio - _gc_desc, 2)
+            if neto <= 0:
+                return None
+            recargo = mp.calcular_recargo(neto)
+            items = [{"title": f"Pedido Arcano #{reserva.id} (resto despues de la gift card)",
+                      "quantity": 1, "unit_price": float(neto)}]
+            if recargo > 0:
+                items.append({"title": f"Recargo pago online ({mp.recargo_pct():.0f}%)",
+                              "quantity": 1, "unit_price": float(recargo)})
+            subtotal, envio = neto, 0.0
+        else:
+            recargo = mp.calcular_recargo(subtotal)
+            items = [
+                {"title": f"{d.artista} - {d.titulo}", "quantity": 1,
+                 "unit_price": float(_precio_a_cobrar(d) or 0)}
+                for d in discos_cobrables
+            ]
+            for e in extras:
+                items.append({"title": e["title"], "quantity": 1,
+                              "unit_price": float(e["unit_price"])})
+            if recargo > 0:
+                items.append({
+                    "title": f"Recargo pago online ({mp.recargo_pct():.0f}%)",
+                    "quantity": 1, "unit_price": float(recargo),
+                })
+            if envio > 0:
+                items.append({
+                    "title": "Envio en Montevideo",
+                    "quantity": 1, "unit_price": float(envio),
+                })
         base = _base_publica()
         back = f"{base}/mp/retorno?reserva={reserva.id}"
         try:
@@ -8290,6 +8374,16 @@ def register_routes(app: Flask) -> None:
         db.session.commit()
         if not reclamada:
             return  # otra llamada ya completo esta reserva
+        db.session.refresh(reserva)
+        if reserva.es_compra_giftcard:
+            # Compra de una gift card: se activa y se manda por mail (no hay discos).
+            _gc_post_estado(reserva, "Pagada")
+            _meta_capi_reserva(reserva, "Purchase", "mp_retorno")
+            return
+        if reserva.giftcard_id and not _gc_usar(reserva):
+            reserva.nota = ((reserva.nota + " ") if reserva.nota else "") + (
+                "[ATENCION: pagado por MP pero la gift card ya no tenia saldo para su parte. Revisar.]")
+            db.session.commit()
         ahora = now_uy()
         # Cliente: asegurar su ficha en la base y linkear la reserva (venta web pagada)
         from models import Cliente as _Cliente
@@ -8476,6 +8570,168 @@ def register_routes(app: Flask) -> None:
             purchase_items=_ga_purchase_items(reserva) if reserva else [],
             **_public_context(),
         )
+
+    # ------------------------------------------------------------------
+    # Gift cards: compra publica (v6.73). Se cobra como una reserva especial (item sin
+    # disco) para reusar Mercado Pago, la transferencia con comprobante y "marcar Pagada".
+    # ------------------------------------------------------------------
+    @app.route("/gift-cards", methods=["GET", "POST"])
+    def public_giftcards():
+        ctx = _public_context()
+        cli = Cliente.query.get(auth.cliente_actual_id()) if auth.cliente_actual_id() else None
+        form = {"monto": str(GIFTCARD_MONTOS[1]), "nombre": (cli.nombre if cli else "") or "",
+                "email": (cli.email if cli else "") or "", "whatsapp": (cli.whatsapp if cli else "") or ""}
+        if request.method == "POST":
+            ip = _client_ip()
+            if _reserva_supera_limite(ip):
+                flash("Recibimos muchos pedidos desde tu conexi&oacute;n. Esper&aacute; un rato o escribinos.", "error")
+                return redirect(url_for("public_giftcards"))
+            f = request.form
+            form = {k: (f.get(k) or "").strip() for k in
+                    ("monto", "monto_otro", "para", "de_parte", "nombre", "email", "whatsapp", "metodo")}
+            errores = []
+            # Monto: uno de los fijos u "otro" (entre el minimo y el maximo)
+            monto = None
+            if form["monto"] == "otro":
+                try:
+                    monto = int(float(form["monto_otro"].replace(".", "").replace(",", ".")))
+                except ValueError:
+                    monto = None
+                if monto is None or not (GIFTCARD_MINIMO <= monto <= GIFTCARD_MAXIMO):
+                    errores.append(f"Eleg&iacute; un monto entre $ {GIFTCARD_MINIMO:,} y $ {GIFTCARD_MAXIMO:,}.".replace(",", "."))
+                    monto = None
+            elif form["monto"].isdigit() and int(form["monto"]) in GIFTCARD_MONTOS:
+                monto = int(form["monto"])
+            else:
+                errores.append("Eleg&iacute; el monto de la gift card.")
+            para = form["para"][:120]
+            de_parte = form["de_parte"][:120] or None
+            nombre = form["nombre"][:120]
+            email = form["email"][:200].lower()
+            if len(para) < 2:
+                errores.append("Escrib&iacute; el nombre de quien recibe la gift card (va en el PDF).")
+            if len(nombre) < 2:
+                errores.append("Escrib&iacute; tu nombre.")
+            if any(_nombre_con_link(x) for x in (para, de_parte or "", nombre)):
+                errores.append("Escrib&iacute; solo nombres (sin links ni direcciones web).")
+            if not email or not _email_valido(email):
+                errores.append("Escrib&iacute; un email v&aacute;lido: ah&iacute; te mandamos la gift card.")
+            whatsapp = ""
+            if form["whatsapp"]:
+                whatsapp = celular_uy(form["whatsapp"]) or ""
+                if not whatsapp:
+                    errores.append("Ingres&aacute; un celular v&aacute;lido: 094442477 o +598 94442477 (o dejalo vac&iacute;o).")
+            metodo = form["metodo"]
+            mp_ok = mp.activo()
+            transf_ok = Setting.get("transferencia_activa", "0") == "1"
+            if metodo == "mercadopago" and not mp_ok:
+                metodo = ""
+            if metodo == "transferencia" and not transf_ok:
+                metodo = ""
+            if not metodo:
+                errores.append("Eleg&iacute; c&oacute;mo quer&eacute;s pagar.")
+            comp = request.files.get("comprobante")
+            if metodo == "transferencia":
+                if not comp or not comp.filename:
+                    errores.append("Adjunt&aacute; el comprobante de la transferencia.")
+                elif (comp.mimetype or "").lower() not in (
+                        "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"):
+                    errores.append("El comprobante debe ser una imagen o un PDF.")
+            if errores:
+                for e in errores:
+                    flash(e, "error")
+                return render_template("public/giftcards.html", form=form, montos=GIFTCARD_MONTOS,
+                                       minimo=GIFTCARD_MINIMO, maximo=GIFTCARD_MAXIMO, **ctx)
+
+            reserva = Reserva(nombre=nombre, whatsapp=whatsapp or "", email=email,
+                              estado="Pendiente", canal="web", metodo_pago=metodo,
+                              nota="Compra de gift card", cliente_id=auth.cliente_actual_id())
+            _meta_guardar_datos_en_reserva(reserva)
+            db.session.add(reserva)
+            db.session.flush()
+            gc = GiftCard(codigo=generar_codigo_giftcard(), monto_inicial=float(monto), saldo=0.0,
+                          estado="pendiente", reserva_compra_id=reserva.id,
+                          cliente_id=auth.cliente_actual_id(), comprador_nombre=nombre,
+                          comprador_email=email, para_nombre=para, de_parte=de_parte,
+                          metodo_pago=metodo)
+            db.session.add(gc)
+            db.session.flush()
+            db.session.add(ReservaItem(reserva_id=reserva.id, disc_id=None, artista_snap="Gift card",
+                                       titulo_snap=f"Gift card $ {monto:,}".replace(",", "."),
+                                       precio_uyu_snap=float(monto), giftcard_id=gc.id))
+            db.session.commit()
+            _reserva_registrar(ip)
+
+            if metodo == "mercadopago":
+                url_pago = _mp_iniciar_pago(reserva, [], extras=[
+                    {"title": f"Gift card Arcano $ {monto:,}".replace(",", "."), "unit_price": float(monto)}])
+                if url_pago:
+                    return redirect(url_pago)
+                reserva.metodo_pago = "coordinar"
+                reserva.mp_status = None
+                db.session.commit()
+                flash("No pudimos iniciar el pago online. Escribinos y lo coordinamos.", "error")
+            else:
+                _guardar_comprobante(reserva, comp)
+                db.session.commit()
+                _meta_capi_reserva(reserva, "Purchase", "public_giftcard_ok")
+                if mailer.is_configured():
+                    try:
+                        comp_path = (os.path.join(app.config["COMPROBANTES_DIR"], reserva.comprobante_file)
+                                     if reserva.comprobante_file else None)
+                        mailer.send_reserva_notification(reserva, None, comp_path)
+                    except Exception:
+                        pass
+                try:
+                    _enviar_push("\U0001F381 Gift card por transferencia",
+                                 "%s · $%s · revisá el comprobante y marcala Pagada" % (
+                                     nombre, "{:,.0f}".format(monto).replace(",", ".")),
+                                 "/admin/reservas/%s" % reserva.id)
+                except Exception:
+                    pass
+            session["giftcard_ok"] = reserva.id
+            return redirect(url_for("public_giftcard_ok"))
+
+        return render_template("public/giftcards.html", form=form, montos=GIFTCARD_MONTOS,
+                               minimo=GIFTCARD_MINIMO, maximo=GIFTCARD_MAXIMO, **ctx)
+
+    _gc_validar_hits: dict = {}
+
+    @app.route("/api/giftcard/validar", methods=["POST"])
+    def api_giftcard_validar():
+        """El checkout pregunta si un codigo sirve y cuanto saldo tiene. Con tope por
+        conexion (20 cada 10 min) para que nadie pruebe codigos al azar."""
+        import time as _t
+        ip = _client_ip()
+        ahora = _t.time()
+        marcas = [x for x in _gc_validar_hits.get(ip, []) if ahora - x < 600]
+        if len(marcas) >= 20:
+            return jsonify({"ok": False, "error": "Probaste muchos c\u00f3digos. Esper\u00e1 un rato."}), 429
+        marcas.append(ahora)
+        _gc_validar_hits[ip] = marcas
+        if len(_gc_validar_hits) > 5000:
+            _gc_validar_hits.clear()
+        data = request.get_json(silent=True) or {}
+        cod = normalizar_codigo_giftcard(data.get("codigo") or request.form.get("codigo"))
+        gc = GiftCard.query.filter_by(codigo=cod).first() if cod else None
+        if gc is None or not gc.se_puede_usar:
+            return jsonify({"ok": False, "error": "Ese c\u00f3digo no es v\u00e1lido o ya no tiene saldo."})
+        return jsonify({"ok": True, "codigo": gc.codigo, "saldo": round(float(gc.saldo or 0), 2)})
+
+    @app.route("/gift-cards/listo")
+    def public_giftcard_ok():
+        rid = session.get("giftcard_ok")
+        reserva = Reserva.query.get(rid) if rid else None
+        if reserva is None or not reserva.es_compra_giftcard:
+            return redirect(url_for("public_giftcards"))
+        medir = False
+        medidas = session.get("compras_medidas") or []
+        if reserva.metodo_pago == "transferencia" and reserva.id not in medidas:
+            medir = True
+            session["compras_medidas"] = (medidas + [reserva.id])[-20:]
+        return render_template("public/giftcard_ok.html", reserva=reserva,
+                               medir_compra=medir, purchase_items=_ga_purchase_items(reserva),
+                               **_public_context())
 
     @app.route("/api/buscar-sugerencias")
     def buscar_sugerencias():
@@ -9576,7 +9832,7 @@ def register_routes(app: Flask) -> None:
         # Medir 'purchase' SOLO en compras reales (transferencia con comprobante).
         # "Reservar y coordinar" es un lead, no una venta: no debe inflar los ingresos.
         # (El pago por Mercado Pago se mide aparte en /mp/retorno cuando se confirma.)
-        medir_compra = (reserva.metodo_pago == "transferencia")
+        medir_compra = (reserva.metodo_pago in ("transferencia", "giftcard"))
         # "Reservar y coordinar" (y el pago online que fallo y quedo a coordinar): se mide
         # como Lead (GA4 generate_lead + Meta Lead), con el valor de la reserva. No es una
         # venta todavia, pero es el resultado que trae la publicidad.
@@ -10217,13 +10473,27 @@ def register_routes(app: Flask) -> None:
                                    "con cuenta. Pon&eacute; una contrase&ntilde;a en \"Cre&aacute; tu cuenta\" "
                                    "y se crea en este mismo paso, o inici&aacute; sesi&oacute;n (link arriba).")
 
+            # --- Gift card (v6.74): paga parte o todo. Con gift card la entrega se elige
+            # como en una compra y el envio en Montevideo es GRATIS (decision de Facundo).
+            _gc_raw = (request.form.get("giftcard_codigo") or "").strip()
+            gc_obj = None
+            if _gc_raw:
+                _gc_cod = normalizar_codigo_giftcard(_gc_raw)
+                gc_obj = GiftCard.query.filter_by(codigo=_gc_cod).first() if _gc_cod else None
+                if gc_obj is None or not gc_obj.se_puede_usar:
+                    errores.append("Ese c&oacute;digo de gift card no es v&aacute;lido o ya no tiene saldo.")
+                    gc_obj = None
+
             # --- Entrega / envio: SOLO aplica en COMPRA (transferencia o Mercado Pago).
             # Si el cliente "reserva y coordina", el envio no se toca (se arregla por WhatsApp).
             _metodo_form = request.form.get("metodo", "coordinar")
+            if _metodo_form == "giftcard" and gc_obj is None:
+                _metodo_form = "coordinar"
             metodo_form_actual = _metodo_form
             es_compra = (
                 (_metodo_form == "transferencia" and Setting.get("transferencia_activa", "0") == "1")
                 or (_metodo_form == "mercadopago" and mp.activo())
+                or gc_obj is not None
             )
             entrega_tipo = (request.form.get("entrega") or "").strip().lower()
             envio_direccion = (request.form.get("envio_direccion") or "").strip()[:400] or None
@@ -10246,6 +10516,21 @@ def register_routes(app: Flask) -> None:
                 envio_costo = 0
             else:
                 envio_costo = _calcular_envio_uyu(entrega_tipo, len(disponibles))
+            if gc_obj is not None and entrega_tipo == "montevideo":
+                envio_costo = 0          # compra con gift card: envio gratis en Montevideo
+            # Cuanto paga la gift card. Si cubre todo, no hace falta otro medio de pago.
+            gc_desc = 0.0
+            if gc_obj is not None:
+                _base_gc = (sum((_precio_a_cobrar(d) or 0) for d in disponibles)
+                            + (box_precio or 0) + (envio_costo or 0))
+                gc_desc = round(min(float(gc_obj.saldo or 0), _base_gc), 2)
+                if gc_desc >= _base_gc - 0.5:
+                    _metodo_form = metodo_form_actual = "giftcard"
+                elif _metodo_form == "giftcard":
+                    errores.append("El saldo de la gift card no alcanza para todo el pedido: "
+                                   "eleg&iacute; c&oacute;mo pag&aacute;s el resto.")
+                elif _metodo_form == "transferencia":
+                    pass   # el comprobante del resto ya se valido arriba
 
             if errores:
                 for e in errores:
@@ -10257,7 +10542,8 @@ def register_routes(app: Flask) -> None:
                           "email": email, "nota": nota,
                           "entrega": entrega_tipo, "envio_direccion": envio_direccion,
                           "envio_agencia": envio_agencia,
-                          "box_cantidad": box_cantidad, "box_texto": box_texto},
+                          "box_cantidad": box_cantidad, "box_texto": box_texto,
+                          "giftcard_codigo": _gc_raw},
                     **_checkout_fs(ids_raw),
                     **_public_context(),
                 )
@@ -10381,6 +10667,14 @@ def register_routes(app: Flask) -> None:
                         mbox_texto=box_texto,
                     ))
 
+                # Gift card: lo que paga, sobre lo que quedo en el pedido (si se perdio
+                # algun disco al apartar, el total bajo).
+                if gc_obj is not None:
+                    _base_real = (sum((_precio_snap.get(d.id, 0) or 0) for d in disponibles)
+                                  + (box_precio or 0) + (envio_costo or 0))
+                    reserva.giftcard_id = gc_obj.id
+                    reserva.giftcard_descuento_uyu = round(min(float(gc_obj.saldo or 0), _base_real), 2)
+
                 db.session.commit()
                 _reserva_registrar(ip_reserva)
             finally:
@@ -10423,8 +10717,27 @@ def register_routes(app: Flask) -> None:
                         db.session.rollback()
 
             # Metodo de pago elegido en el checkout
-            metodo = request.form.get("metodo", "coordinar")
-            if metodo == "transferencia" and Setting.get("transferencia_activa", "0") == "1":
+            metodo = metodo_form_actual
+            # Gift card: en los pedidos sin Mercado Pago el saldo se descuenta YA (con MP,
+            # recien cuando MP confirma el pago). Si otra compra lo gasto en el medio, la
+            # gift card sale del pedido y se cobra todo por el metodo elegido.
+            if reserva.giftcard_id and metodo != "mercadopago":
+                if not _gc_usar(reserva):
+                    reserva.giftcard_id = None
+                    reserva.giftcard_descuento_uyu = 0.0
+                    db.session.commit()
+                    if metodo == "giftcard":
+                        _reserva_aplicar_estado(reserva, "Cancelada")
+                        flash("La gift card ya no ten&iacute;a saldo suficiente (se us&oacute; en otra compra). "
+                              "Prob&aacute; de nuevo eligiendo c&oacute;mo pagar.", "error")
+                        return redirect(url_for("public_checkout", ids=ids_raw))
+                    flash("La gift card ya no ten&iacute;a saldo suficiente: el pedido qued&oacute; sin descuento.", "warning")
+            if metodo == "giftcard":
+                # Pagado entero con gift card: la venta queda hecha (como un pago confirmado).
+                reserva.metodo_pago = "giftcard"
+                db.session.commit()
+                _reserva_aplicar_estado(reserva, "Pagada")
+            elif metodo == "transferencia" and Setting.get("transferencia_activa", "0") == "1":
                 reserva.metodo_pago = "transferencia"
                 _guardar_comprobante(reserva, request.files.get("comprobante"))
                 # Los discos ya quedaron apartados (Reservado) al crear el pedido, para
@@ -10465,7 +10778,7 @@ def register_routes(app: Flask) -> None:
             # Medicion desde el servidor (Conversions API de Meta), con el mismo criterio
             # que el pixel en /reserva-confirmada: transferencia con comprobante = Purchase;
             # "reservar y coordinar" (o el pago online que fallo) = Lead.
-            if reserva.metodo_pago == "transferencia":
+            if reserva.metodo_pago in ("transferencia", "giftcard"):
                 _meta_capi_reserva(reserva, "Purchase", "reserva_confirmada")
             elif reserva.metodo_pago in ("coordinar", None, ""):
                 _meta_capi_reserva(reserva, "Lead", "reserva_confirmada")
@@ -10487,7 +10800,9 @@ def register_routes(app: Flask) -> None:
             # "gracias por tu compra". Coordinar = reserva a coordinar el pago.
             if reserva.email and mailer.can_send() and (disponibles or reserva.items_efectivos):
                 try:
-                    if reserva.metodo_pago == "transferencia":
+                    if reserva.metodo_pago == "giftcard":
+                        mailer.send_compra_confirmacion_cliente(reserva, disponibles, metodo="confirmado")
+                    elif reserva.metodo_pago == "transferencia":
                         mailer.send_compra_confirmacion_cliente(reserva, disponibles, metodo="transferencia")
                     else:
                         mailer.send_reserva_confirmacion_cliente_multi(reserva, disponibles)
@@ -10496,8 +10811,10 @@ def register_routes(app: Flask) -> None:
 
             # Aviso push al celu del admin (si activo los avisos en su celular).
             try:
-                _met = {"transferencia": "transferencia", "mercadopago": "Mercado Pago"}.get(
-                    reserva.metodo_pago or "", "a coordinar")
+                _met = {"transferencia": "transferencia", "mercadopago": "Mercado Pago",
+                        "giftcard": "pagado con gift card"}.get(reserva.metodo_pago or "", "a coordinar")
+                if reserva.giftcard_id and reserva.metodo_pago != "giftcard":
+                    _met += " + gift card"
                 _box_txt = (" · 🎁 Mystery Box (%s discos)" % box_cantidad) if hay_box else ""
                 _enviar_push(
                     "Nueva reserva #%s" % reserva.id,
@@ -10937,6 +11254,341 @@ def register_routes(app: Flask) -> None:
             return jsonify({"ok": True, "entregado": r.entregado})
         return redirect(request.referrer or url_for("admin_reservas"))
 
+    # ------------------------------------------------------------------
+    # Gift cards (v6.73). Saldo con movimientos: carga (al venderse), uso (en una
+    # compra), reintegro (si esa compra se cancela) y ajuste. El saldo se descuenta con
+    # un UPDATE condicional (atomico): dos compras a la vez no gastan el mismo saldo.
+    # ------------------------------------------------------------------
+    def _gc_uso_neto(gc_id, reserva_id):
+        """Cuanto de esta gift card esta usado HOY en esa compra (usos - reintegros)."""
+        movs = GiftCardMovimiento.query.filter_by(gift_card_id=gc_id, reserva_id=reserva_id).all()
+        return round(sum(m.monto for m in movs if m.tipo == "uso")
+                     - sum(m.monto for m in movs if m.tipo == "reintegro"), 2)
+
+    def _gc_pdf_bytes(gc):
+        import giftcard_pdf
+        return giftcard_pdf.generar_pdf(gc)
+
+    def _gc_mandar_mail(gc, destino=None):
+        """Manda la gift card (PDF adjunto) al comprador. En segundo plano."""
+        destino = destino or gc.comprador_email
+        if not destino or not mailer.can_send():
+            return False
+        import tempfile
+        import threading
+        from markupsafe import escape as _esc
+        try:
+            pdf = _gc_pdf_bytes(gc)
+        except Exception:
+            app.logger.exception("No se pudo generar el PDF de la gift card")
+            return False
+        tmp = os.path.join(tempfile.gettempdir(), f"giftcard-arcano-{gc.codigo}.pdf")
+        with open(tmp, "wb") as fh:
+            fh.write(pdf)
+        monto = "{:,.0f}".format(gc.monto_inicial or 0).replace(",", ".")
+        para = f" para {_esc(gc.para_nombre)}" if gc.para_nombre else ""
+        asunto = f"Tu gift card de Arcano Record Store ($ {monto})"
+        texto = (f"Hola!\n\nAca esta tu gift card de Arcano Record Store por $ {monto}{(' para ' + gc.para_nombre) if gc.para_nombre else ''}.\n"
+                 f"Codigo: {gc.codigo}\n\nSe usa en {_base_publica()}: elegis los discos y escribis el codigo al pagar. "
+                 "No vence y, si sobra saldo, queda en el mismo codigo.\n\nVa adjunta en PDF, lista para imprimir o mandar por WhatsApp.")
+        html = mailer.mail_simple_html(
+            "Gift card", f"$ {monto}{para}",
+            [f"Ac&aacute; est&aacute; tu gift card de Arcano Record Store. El c&oacute;digo es "
+             f"<strong>{_esc(gc.codigo)}</strong>.",
+             "Se usa en la web: eleg&iacute;s los discos y escrib&iacute;s el c&oacute;digo al pagar. "
+             "No vence y, si sobra saldo, queda en el mismo c&oacute;digo para la pr&oacute;xima.",
+             "Va adjunta en PDF, lista para imprimir o mandar por WhatsApp."],
+            boton=("Ir a la tienda", _base_publica()),
+        )
+
+        def _enviar():
+            try:
+                mailer.send_email(asunto, texto, html, to=destino, attachments=[tmp])
+            except Exception:
+                pass
+        threading.Thread(target=_enviar, daemon=True).start()
+        return True
+
+    def _gc_activar(gc, metodo=None):
+        """La gift card se vendio (se pago): queda activa con todo su saldo. Es la
+        fecha de la VENTA (contabilidad y caja la cuentan ese dia)."""
+        if gc is None or gc.estado != "pendiente":
+            return False
+        ahora = now_uy()
+        gc.estado = "activa"
+        gc.saldo = gc.monto_inicial
+        gc.fecha_activacion = ahora
+        if metodo:
+            gc.metodo_pago = metodo
+        db.session.add(GiftCardMovimiento(gift_card_id=gc.id, tipo="carga", monto=gc.monto_inicial,
+                                          reserva_id=gc.reserva_compra_id, fecha=ahora,
+                                          nota="Gift card vendida"))
+        db.session.commit()
+        _gc_mandar_mail(gc)
+        try:
+            _enviar_push("\U0001F381 Gift card vendida",
+                         "%s · $%s" % (gc.comprador_nombre or "Cliente",
+                                       "{:,.0f}".format(gc.monto_inicial or 0).replace(",", ".")),
+                         "/admin/gift-cards")
+        except Exception:
+            pass
+        return True
+
+    def _gc_usar(reserva):
+        """Descuenta de la gift card lo que se uso en esta compra (una sola vez).
+        Devuelve False si ya no alcanza el saldo (otra compra lo gasto antes)."""
+        x = round(float(reserva.giftcard_descuento_uyu or 0), 2)
+        if not reserva.giftcard_id or x <= 0:
+            return True
+        if _gc_uso_neto(reserva.giftcard_id, reserva.id) > 0:
+            return True                      # ya estaba descontado
+        n = (db.session.query(GiftCard)
+             .filter(GiftCard.id == reserva.giftcard_id, GiftCard.estado == "activa",
+                     GiftCard.saldo >= x - 0.01)
+             .update({GiftCard.saldo: GiftCard.saldo - x}, synchronize_session=False))
+        if not n:
+            db.session.rollback()
+            return False
+        db.session.add(GiftCardMovimiento(gift_card_id=reserva.giftcard_id, tipo="uso", monto=x,
+                                          reserva_id=reserva.id, fecha=now_uy(),
+                                          nota=f"Compra #{reserva.id}"))
+        db.session.commit()
+        gc = GiftCard.query.get(reserva.giftcard_id)
+        if gc and (gc.saldo or 0) <= 0.5:
+            gc.saldo = 0.0
+            gc.estado = "agotada"
+            db.session.commit()
+        return True
+
+    def _gc_reintegrar(reserva, motivo="cancelada"):
+        """La compra que uso la gift card se cancelo/borro: el saldo vuelve."""
+        if not reserva.giftcard_id:
+            return
+        neto = _gc_uso_neto(reserva.giftcard_id, reserva.id)
+        if neto <= 0:
+            return
+        gc = GiftCard.query.get(reserva.giftcard_id)
+        if gc is None:
+            return
+        gc.saldo = round((gc.saldo or 0) + neto, 2)
+        if gc.estado == "agotada":
+            gc.estado = "activa"
+        db.session.add(GiftCardMovimiento(gift_card_id=gc.id, tipo="reintegro", monto=neto,
+                                          reserva_id=reserva.id, fecha=now_uy(),
+                                          nota=f"Compra #{reserva.id} {motivo}"))
+        db.session.commit()
+
+    def _gc_anular_compra(reserva):
+        """Se cancelo/borro la COMPRA de una gift card: si nunca se uso, queda anulada."""
+        for it in reserva.items_efectivos:
+            if not getattr(it, "giftcard_id", None):
+                continue
+            gc = GiftCard.query.get(it.giftcard_id)
+            if gc is None or gc.estado == "anulada":
+                continue
+            if gc.estado == "pendiente" or (gc.usado_uyu or 0) <= 0:
+                if gc.estado == "activa" and (gc.saldo or 0) > 0:
+                    db.session.add(GiftCardMovimiento(gift_card_id=gc.id, tipo="ajuste",
+                                                      monto=-(gc.saldo or 0), reserva_id=reserva.id,
+                                                      fecha=now_uy(), nota="Anulada (compra cancelada)"))
+                gc.estado = "anulada"
+                gc.saldo = 0.0
+            else:
+                flash(f"La gift card {gc.codigo} ya se us&oacute; en parte: no la anul&eacute;. "
+                      "Revisala en Gift cards.", "warning")
+        db.session.commit()
+
+    def _gc_post_estado(reserva, nuevo):
+        """Lo que pasa con las gift cards cuando una reserva cambia de estado."""
+        try:
+            if nuevo == "Pagada":
+                for it in reserva.items_efectivos:
+                    if getattr(it, "giftcard_id", None):
+                        _gc_activar(GiftCard.query.get(it.giftcard_id), reserva.metodo_pago)
+                if reserva.giftcard_id and not _gc_usar(reserva):
+                    reserva.nota = ((reserva.nota + " ") if reserva.nota else "") + (
+                        "[ATENCION: la gift card de esta compra ya no tenia saldo suficiente.]")
+                    db.session.commit()
+            elif nuevo == "Cancelada":
+                _gc_anular_compra(reserva)
+                _gc_reintegrar(reserva)
+            elif nuevo == "Pendiente" and reserva.giftcard_id and (reserva.metodo_pago or "") != "mercadopago":
+                _gc_usar(reserva)
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Gift card: no se pudo aplicar el cambio de estado")
+
+    def _reserva_aplicar_estado(reserva, nuevo):
+        """Cambia el estado de una reserva y lo aplica a sus discos (Pendiente ->
+        Reservado, Pagada -> Vendido, Cancelada -> Disponible). Lo usa el admin al
+        cambiar el estado y el checkout cuando una compra se paga entera con gift card."""
+        reserva.estado = nuevo
+        reserva.pagado = (nuevo == "Pagada")  # la venta se cuenta al Pagar
+        db.session.commit()
+
+        # Aplicar cambio de estado a TODOS los discos de la reserva
+        # Pendiente -> Reservado (apartado) | Pagada -> Vendido | Cancelada -> Disponible
+        estado_disco = {
+            "Pendiente": "Reservado",
+            "Pagada": "Vendido",
+            "Cancelada": "Disponible",
+        }.get(nuevo)
+
+        if estado_disco:
+            # Al marcar Pagada (la venta): asegurar el cliente y linkear la reserva
+            cli_res = None
+            if nuevo == "Pagada":
+                from models import Cliente
+                cli_res = Cliente.query.get(reserva.cliente_id) if reserva.cliente_id else None
+                if cli_res is None:
+                    cli_res = _buscar_o_crear_cliente(
+                        reserva.nombre, reserva.whatsapp, reserva.email,
+                        origen=("web" if (reserva.canal or "web") == "web" else "manual"),
+                        seguro=True)
+                    if cli_res and not reserva.cliente_id:
+                        reserva.cliente_id = cli_res.id
+                # Si la reserva no tiene email pero el cliente si, usarlo (para
+                # poder mandarle la confirmacion de compra).
+                if cli_res and not reserva.email and cli_res.email:
+                    reserva.email = cli_res.email
+            for item in reserva.items_efectivos:
+                disco = item.disco
+                if not disco:
+                    continue
+                # No tocar un disco que vendio o aparto OTRA reserva/venta: bajarlo
+                # de Vendido borraria esa venta en silencio, y liberar un Reservado
+                # ajeno dejaria a la venta un disco apartado para otra persona.
+                if (disco.estado in ("Vendido", "Reservado")
+                        and disco.estado != estado_disco
+                        and not _disco_es_de_reserva(disco, reserva)):
+                    continue
+                # Pre-order / Encargo: sigue en su estado hasta que se pague
+                # (no entra a la contabilidad como stock ni como por cobrar).
+                if disco.estado in ("Pre-order", "Encargo") and estado_disco != "Vendido":
+                    if (disco.estado == "Encargo" and reserva.cliente_id
+                            and not disco.cliente_id):
+                        disco.cliente_id = reserva.cliente_id
+                    if estado_disco == "Disponible":
+                        # Cancelada: el pre-order se suelta y vuelve a la venta.
+                        if disco.venta_grupo == f"r{reserva.id}":
+                            disco.venta_grupo = None
+                    elif not disco.venta_grupo:
+                        disco.venta_grupo = f"r{reserva.id}"
+                    continue
+                if disco.estado != estado_disco:
+                    register_status_change(
+                        disco, estado_disco,
+                        nota=f"Reserva #{reserva.id} -> {nuevo}"
+                    )
+                # Al vender: registrar canal (de la reserva), metodo, grupo y
+                # comprador — aunque el disco ya estuviera Vendido.
+                if estado_disco == "Vendido":
+                    # Precio realmente cobrado = el snapshot de la reserva
+                    # (Fire Sale/oferta si aplico), no el precio de lista.
+                    # Discos de una Mystery Box: su parte del precio de la caja.
+                    if getattr(item, "precio_uyu_snap", None):
+                        disco.precio_venta_uyu = item.precio_uyu_snap
+                    elif disco.id in _reparto_box(reserva):
+                        disco.precio_venta_uyu = _reparto_box(reserva)[disco.id]
+                    if not disco.canal_venta:
+                        disco.canal_venta = reserva.canal or "web"
+                    if not disco.metodo_pago_venta:
+                        # El metodo REAL de la reserva (no derivar de 'pagado',
+                        # que ahora es True para toda venta y etiquetaba todo MP).
+                        _rm = (reserva.metodo_pago or "").lower()
+                        if _rm == "mercadopago" or reserva.mp_status == "approved":
+                            disco.metodo_pago_venta = "mercadopago"
+                        elif _rm in ("transferencia", "efectivo", "otro", "giftcard"):
+                            disco.metodo_pago_venta = _rm
+                    if not disco.venta_grupo:
+                        disco.venta_grupo = f"r{reserva.id}"
+                    if cli_res and not disco.cliente_id:
+                        disco.cliente_id = cli_res.id
+            db.session.commit()
+        # Gift cards: activar las compradas (Pagada) / anular o reintegrar (Cancelada)
+        _gc_post_estado(reserva, nuevo)
+
+    # ------------------------------------------------------------------
+    # Admin de gift cards (Gestion -> Gift cards)
+    # ------------------------------------------------------------------
+    @app.route("/admin/gift-cards")
+    @auth.admin_required
+    def admin_giftcards():
+        gcs = GiftCard.query.order_by(GiftCard.creado.desc(), GiftCard.id.desc()).all()
+        vendidas = [g for g in gcs if g.fecha_activacion and g.estado != "anulada"]
+        tot = {
+            "vendidas": sum(g.monto_inicial or 0 for g in vendidas),
+            "n_vendidas": len(vendidas),
+            "usado": sum(g.usado_uyu or 0 for g in vendidas),
+            "saldo": sum(g.saldo or 0 for g in gcs if g.estado == "activa"),
+            "n_pendientes": sum(1 for g in gcs if g.estado == "pendiente"),
+        }
+        return render_template("admin_giftcards.html", gcs=gcs, tot=tot)
+
+    @app.route("/admin/gift-cards/nueva", methods=["POST"])
+    @auth.admin_required
+    def admin_giftcard_nueva():
+        """Gift card vendida en persona / por Instagram: queda activa y cuenta como venta de hoy."""
+        f = request.form
+        try:
+            monto = float(str(f.get("monto") or "0").replace(",", "."))
+        except ValueError:
+            monto = 0
+        para = (f.get("para") or "").strip()[:120]
+        if monto < 100 or not para:
+            flash("Pon&eacute; el monto y para qui&eacute;n es.", "error")
+            return redirect(url_for("admin_giftcards"))
+        metodo = f.get("metodo") if f.get("metodo") in ("efectivo", "transferencia", "mercadopago") else "efectivo"
+        email = (f.get("email") or "").strip().lower()[:200] or None
+        if email and not _email_valido(email):
+            email = None
+        gc = GiftCard(codigo=generar_codigo_giftcard(), monto_inicial=round(monto, 2), saldo=0.0,
+                      estado="pendiente", comprador_nombre=(f.get("comprador") or "").strip()[:200] or None,
+                      comprador_email=email, para_nombre=para,
+                      de_parte=(f.get("de_parte") or "").strip()[:120] or None, metodo_pago=metodo,
+                      nota="Cargada a mano")
+        db.session.add(gc)
+        db.session.commit()
+        _gc_activar(gc, metodo)
+        flash(f"Gift card {gc.codigo} creada por $ {monto:,.0f}".replace(",", ".")
+              + (f" y enviada a {email}." if email and mailer.can_send() else ". Descarg&aacute; el PDF para d&aacute;rsela."),
+              "success")
+        return redirect(url_for("admin_giftcards"))
+
+    @app.route("/admin/gift-cards/<int:gc_id>/pdf")
+    @auth.admin_required
+    def admin_giftcard_pdf(gc_id):
+        gc = GiftCard.query.get_or_404(gc_id)
+        return Response(_gc_pdf_bytes(gc), mimetype="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="giftcard-arcano-{gc.codigo}.pdf"'})
+
+    @app.route("/admin/gift-cards/<int:gc_id>/reenviar", methods=["POST"])
+    @auth.admin_required
+    def admin_giftcard_reenviar(gc_id):
+        gc = GiftCard.query.get_or_404(gc_id)
+        if gc.estado in ("activa", "agotada") and _gc_mandar_mail(gc):
+            flash(f"Le reenviamos la gift card a {gc.comprador_email}.", "success")
+        else:
+            flash("No se pudo reenviar (sin email o el mail no est&aacute; configurado).", "error")
+        return redirect(url_for("admin_giftcards"))
+
+    @app.route("/admin/gift-cards/<int:gc_id>/anular", methods=["POST"])
+    @auth.admin_required
+    def admin_giftcard_anular(gc_id):
+        """Anula una gift card que nunca se uso (ej: devolviste la plata). Sale de la
+        caja y de la contabilidad (la venta deja de contar)."""
+        gc = GiftCard.query.get_or_404(gc_id)
+        if gc.estado != "activa" or (gc.usado_uyu or 0) > 0:
+            flash("Solo se puede anular una gift card activa que no se us&oacute;.", "error")
+            return redirect(url_for("admin_giftcards"))
+        db.session.add(GiftCardMovimiento(gift_card_id=gc.id, tipo="ajuste", monto=-(gc.saldo or 0),
+                                          fecha=now_uy(), nota="Anulada desde el admin"))
+        gc.estado = "anulada"
+        gc.saldo = 0.0
+        db.session.commit()
+        flash(f"Gift card {gc.codigo} anulada.", "success")
+        return redirect(url_for("admin_giftcards"))
+
     @app.route("/admin/reservas/<int:reserva_id>", methods=["GET", "POST"])
     @auth.admin_required
     def admin_reserva_detail(reserva_id: int):
@@ -10949,96 +11601,14 @@ def register_routes(app: Flask) -> None:
                 if nuevo not in ESTADOS_RESERVA:
                     flash(f"Estado invalido: {nuevo}", "error")
                 else:
-                    reserva.estado = nuevo
-                    reserva.pagado = (nuevo == "Pagada")  # la venta se cuenta al Pagar
-                    db.session.commit()
-
-                    # Aplicar cambio de estado a TODOS los discos de la reserva
-                    # Pendiente -> Reservado (apartado) | Pagada -> Vendido | Cancelada -> Disponible
-                    estado_disco = {
-                        "Pendiente": "Reservado",
-                        "Pagada": "Vendido",
-                        "Cancelada": "Disponible",
-                    }.get(nuevo)
-
-                    if estado_disco:
-                        # Al marcar Pagada (la venta): asegurar el cliente y linkear la reserva
-                        cli_res = None
-                        if nuevo == "Pagada":
-                            from models import Cliente
-                            cli_res = Cliente.query.get(reserva.cliente_id) if reserva.cliente_id else None
-                            if cli_res is None:
-                                cli_res = _buscar_o_crear_cliente(
-                                    reserva.nombre, reserva.whatsapp, reserva.email,
-                                    origen=("web" if (reserva.canal or "web") == "web" else "manual"),
-                                    seguro=True)
-                                if cli_res and not reserva.cliente_id:
-                                    reserva.cliente_id = cli_res.id
-                            # Si la reserva no tiene email pero el cliente si, usarlo (para
-                            # poder mandarle la confirmacion de compra).
-                            if cli_res and not reserva.email and cli_res.email:
-                                reserva.email = cli_res.email
-                        for item in reserva.items_efectivos:
-                            disco = item.disco
-                            if not disco:
-                                continue
-                            # No tocar un disco que vendio o aparto OTRA reserva/venta: bajarlo
-                            # de Vendido borraria esa venta en silencio, y liberar un Reservado
-                            # ajeno dejaria a la venta un disco apartado para otra persona.
-                            if (disco.estado in ("Vendido", "Reservado")
-                                    and disco.estado != estado_disco
-                                    and not _disco_es_de_reserva(disco, reserva)):
-                                continue
-                            # Pre-order / Encargo: sigue en su estado hasta que se pague
-                            # (no entra a la contabilidad como stock ni como por cobrar).
-                            if disco.estado in ("Pre-order", "Encargo") and estado_disco != "Vendido":
-                                if (disco.estado == "Encargo" and reserva.cliente_id
-                                        and not disco.cliente_id):
-                                    disco.cliente_id = reserva.cliente_id
-                                if estado_disco == "Disponible":
-                                    # Cancelada: el pre-order se suelta y vuelve a la venta.
-                                    if disco.venta_grupo == f"r{reserva.id}":
-                                        disco.venta_grupo = None
-                                elif not disco.venta_grupo:
-                                    disco.venta_grupo = f"r{reserva.id}"
-                                continue
-                            if disco.estado != estado_disco:
-                                register_status_change(
-                                    disco, estado_disco,
-                                    nota=f"Reserva #{reserva.id} -> {nuevo}"
-                                )
-                            # Al vender: registrar canal (de la reserva), metodo, grupo y
-                            # comprador — aunque el disco ya estuviera Vendido.
-                            if estado_disco == "Vendido":
-                                # Precio realmente cobrado = el snapshot de la reserva
-                                # (Fire Sale/oferta si aplico), no el precio de lista.
-                                # Discos de una Mystery Box: su parte del precio de la caja.
-                                if getattr(item, "precio_uyu_snap", None):
-                                    disco.precio_venta_uyu = item.precio_uyu_snap
-                                elif disco.id in _reparto_box(reserva):
-                                    disco.precio_venta_uyu = _reparto_box(reserva)[disco.id]
-                                if not disco.canal_venta:
-                                    disco.canal_venta = reserva.canal or "web"
-                                if not disco.metodo_pago_venta:
-                                    # El metodo REAL de la reserva (no derivar de 'pagado',
-                                    # que ahora es True para toda venta y etiquetaba todo MP).
-                                    _rm = (reserva.metodo_pago or "").lower()
-                                    if _rm == "mercadopago" or reserva.mp_status == "approved":
-                                        disco.metodo_pago_venta = "mercadopago"
-                                    elif _rm in ("transferencia", "efectivo", "otro"):
-                                        disco.metodo_pago_venta = _rm
-                                if not disco.venta_grupo:
-                                    disco.venta_grupo = f"r{reserva.id}"
-                                if cli_res and not disco.cliente_id:
-                                    disco.cliente_id = cli_res.id
-                        db.session.commit()
-
+                    _reserva_aplicar_estado(reserva, nuevo)
                     # Al marcar PAGADA una compra por Mercado Pago o transferencia, avisarle
                     # al cliente que su compra quedo confirmada. (MP tambien lo manda solo al
                     # confirmarse el pago via webhook; esto cubre cuando VOS confirmas la
                     # transferencia y la marcas Pagada.)
                     _mail_ok = False
                     if (nuevo == "Pagada" and reserva.email and mailer.can_send()
+                            and not reserva.es_compra_giftcard
                             and (reserva.metodo_pago or "") in ("mercadopago", "transferencia")):
                         try:
                             _discos = [i.disco for i in reserva.items_efectivos if i.disco]
@@ -11366,6 +11936,7 @@ def register_routes(app: Flask) -> None:
                 # despues se vendio por otra via (Instagram, otra reserva) o lo apartaste
                 # para otra persona, no se toca: antes borrar un pedido abandonado borraba
                 # esa venta real de caja, contabilidad y lealtad.
+                _gc_post_estado(reserva, "Cancelada")
                 revertidos, intactos = [], []
                 for item in reserva.items_efectivos:
                     disco = item.disco
@@ -11479,6 +12050,8 @@ def register_routes(app: Flask) -> None:
             tiene_mbox=tiene_mbox,
             discos_asignables=discos_asignables,
             discos_agregables=discos_agregables,
+            gift_cards_items={g.id: g for g in GiftCard.query.filter(GiftCard.id.in_(
+                [it.giftcard_id for it in reserva.items_efectivos if getattr(it, "giftcard_id", None)] or [0])).all()},
         )
 
     # ----------------------------------------------------------------------
@@ -11733,6 +12306,8 @@ def register_routes(app: Flask) -> None:
         for r in reservas:
             for it in r.items_efectivos:
                 did = it.disc_id
+                if getattr(it, "giftcard_id", None):
+                    continue   # comprar una gift card no es una compra de discos (no suma)
                 if did and did in vistos:
                     continue
                 if did:
@@ -11790,6 +12365,8 @@ def register_routes(app: Flask) -> None:
                   .filter(Reserva.cliente_id.isnot(None), Reserva.estado == "Pagada")
                   .all()):
             for it in r.items_efectivos:
+                if getattr(it, "giftcard_id", None):
+                    continue   # la compra de una gift card no suma a la lealtad
                 # MISMA formula de precio/fecha que _compras_de_cliente (la ficha), para
                 # que el total gastado y la lealtad coincidan entre la lista y la ficha.
                 _d = it.disco

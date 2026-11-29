@@ -64,8 +64,19 @@
         </div>
 
         <div class="ck-pago">
-            <h2 class="pago-titulo">&iquest;C&oacute;mo quer&eacute;s pagar?</h2>
-            <div class="pago-metodos">
+            {# Gift card: se valida en vivo y descuenta del total (v6.74) #}
+            <div class="ck-giftcard">
+                <label for="giftcard_codigo" class="ck-gc-label">&iquest;Ten&eacute;s una gift card?</label>
+                <div class="ck-gc-row">
+                    <input type="text" id="giftcard_codigo" name="giftcard_codigo" value="{{ form.giftcard_codigo or '' }}" placeholder="ARC-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20">
+                    <button type="button" class="btn btn-ghost btn-sm" id="gc-aplicar">Aplicar</button>
+                </div>
+                <p class="ck-gc-msg" id="gc-msg" role="status" hidden></p>
+            </div>
+            <input type="hidden" name="metodo" value="giftcard" id="metodo-gc" disabled>
+
+            <h2 class="pago-titulo" id="pago-titulo">&iquest;C&oacute;mo quer&eacute;s pagar?</h2>
+            <div class="pago-metodos" id="pago-metodos-lista">
                 {% if transferencia_activa %}
                 <label class="pago-metodo">
                     <input type="radio" name="metodo" value="transferencia" checked>
@@ -200,13 +211,16 @@
             '</div>';
     }
 
+    // Gift card aplicada (saldo validado por el servidor)
+    var gcSaldo = 0, gcCodigo = '';
+    function gcActiva() { return gcSaldo > 0; }
     function metodoSel() {
         var s = document.querySelector('input[name="metodo"]:checked');
         return s ? s.value : '';
     }
     function esCompra() {
         var m = metodoSel();
-        return m === 'transferencia' || m === 'mercadopago';
+        return m === 'transferencia' || m === 'mercadopago' || gcActiva();
     }
     function entregaSel() {
         var s = document.querySelector('input[name="entrega"]:checked');
@@ -216,15 +230,41 @@
         // El envio SOLO se cobra en compra. Con una Mystery Box en el pedido es GRATIS.
         // Si no, Montevideo: $50 con 1-2 discos, gratis desde 3.
         if (!esCompra() || mbox || entregaSel() !== 'montevideo') return 0;
+        if (gcActiva()) return 0;   // con gift card el envio en Montevideo es gratis
         return nDiscos >= 3 ? 0 : 50;
+    }
+    // La gift card cubre todo: no hace falta elegir otro medio de pago.
+    function aplicarCobertura(cubreTodo) {
+        var lista = document.getElementById('pago-metodos-lista');
+        var tit = document.getElementById('pago-titulo');
+        var hid = document.getElementById('metodo-gc');
+        var transf = document.getElementById('pago-transfer');
+        if (lista) lista.hidden = cubreTodo;
+        if (tit) tit.hidden = cubreTodo;
+        if (hid) hid.disabled = !cubreTodo;
+        document.querySelectorAll('input[name="metodo"][type="radio"]').forEach(function (r) { r.disabled = cubreTodo; });
+        if (transf) transf.hidden = cubreTodo || metodoSel() !== 'transferencia';
+        var comp = document.getElementById('comprobante');
+        if (comp) comp.required = !cubreTodo && metodoSel() === 'transferencia';
+        var btn = document.getElementById('checkout-submit');
+        if (btn && cubreTodo) btn.textContent = 'Confirmar compra con gift card';
+        else if (btn && btn.textContent === 'Confirmar compra con gift card') {
+            var m = metodoSel();
+            btn.textContent = m === 'mercadopago' ? 'Ir a pagar con Mercado Pago' : m === 'transferencia' ? 'Confirmar transferencia' : 'Confirmar reserva';
+        }
     }
     function renderDesglose() {
         var cont = document.getElementById('checkout-desglose');
         if (!cont) return;
-        var esMp = metodoSel() === 'mercadopago';
-        var comision = esMp ? Math.round(subtotalActual * recargoPct / 100) : 0;
         var envio = envioActual();
-        var total = subtotalActual + comision + envio;
+        var base = subtotalActual + envio;
+        var gcDesc = gcActiva() ? Math.min(gcSaldo, base) : 0;
+        var resto = base - gcDesc;
+        var cubreTodo = gcActiva() && resto <= 0.5;
+        aplicarCobertura(cubreTodo);
+        var esMp = !cubreTodo && metodoSel() === 'mercadopago';
+        var comision = esMp ? Math.round(resto * recargoPct / 100) : 0;
+        var total = resto + comision;
         // Conteo de items: cuenta la Mystery Box ademas de los discos.
         var nItems = nDiscos + (mbox ? 1 : 0);
         var itemW = mbox ? 'ítem' : 'disco';
@@ -240,7 +280,13 @@
             var eLabel = e === 'retiro' ? 'Retiro en Pocitos' : e === 'interior' ? 'Envío al interior' : 'Envío en Montevideo';
             h += '<div class="checkout-desglose-row"><span>' + eLabel + '</span><span>' + envTxt + '</span></div>';
         }
-        h += '<div class="checkout-desglose-row checkout-desglose-total"><span>Total</span><strong>$ ' + total.toLocaleString('es-UY') + '</strong></div>';
+        if (gcDesc > 0) {
+            h += '<div class="checkout-desglose-row checkout-desglose-gc"><span>Gift card</span><span>&minus; $ ' + Math.round(gcDesc).toLocaleString('es-UY') + '</span></div>';
+        }
+        h += '<div class="checkout-desglose-row checkout-desglose-total"><span>' + (cubreTodo ? 'Total a pagar' : 'Total') + '</span><strong>$ ' + Math.round(total).toLocaleString('es-UY') + '</strong></div>';
+        if (gcDesc > 0 && gcSaldo - gcDesc > 0.5) {
+            h += '<p class="checkout-gc-resto">Te quedan $ ' + Math.round(gcSaldo - gcDesc).toLocaleString('es-UY') + ' en la gift card para la pr&oacute;xima.</p>';
+        }
         cont.innerHTML = h;
     }
     function actualizarEntrega() {
@@ -268,6 +314,51 @@
         }
         renderDesglose();
     }
+
+    var gcIn = document.getElementById('giftcard_codigo');
+    var gcBtn = document.getElementById('gc-aplicar');
+    var gcMsg = document.getElementById('gc-msg');
+    function gcMostrar(txt, ok) {
+        gcMsg.hidden = !txt;
+        gcMsg.textContent = txt || '';
+        gcMsg.classList.toggle('is-ok', !!ok);
+    }
+    function gcQuitar() {
+        gcSaldo = 0; gcCodigo = '';
+        gcIn.readOnly = false; gcIn.value = '';
+        gcBtn.textContent = 'Aplicar';
+        gcMostrar('', false);
+        actualizarEntrega();
+    }
+    function gcAplicar() {
+        if (gcCodigo) { gcQuitar(); return; }
+        var cod = (gcIn.value || '').trim();
+        if (!cod) { gcMostrar('Escrib\u00ed el c\u00f3digo de la gift card.', false); return; }
+        gcBtn.disabled = true;
+        fetch('{{ url_for("api_giftcard_validar") }}', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ codigo: cod })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+            if (d && d.ok) {
+                gcSaldo = d.saldo; gcCodigo = d.codigo;
+                gcIn.value = d.codigo; gcIn.readOnly = true;
+                gcBtn.textContent = 'Quitar';
+                gcMostrar('\u2713 Gift card aplicada \u00b7 saldo $ ' + Math.round(d.saldo).toLocaleString('es-UY') + ' \u00b7 env\u00edo gratis en Montevideo', true);
+            } else {
+                gcSaldo = 0; gcCodigo = '';
+                gcMostrar((d && d.error) || 'Ese c\u00f3digo no es v\u00e1lido.', false);
+            }
+            actualizarEntrega();
+        }).catch(function () {
+            gcMostrar('No pudimos validar el c\u00f3digo. Prob\u00e1 de nuevo.', false);
+        }).then(function () { gcBtn.disabled = false; });
+    }
+    if (gcBtn) gcBtn.addEventListener('click', gcAplicar);
+    if (gcIn) gcIn.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); gcAplicar(); }
+    });
+    // Si el server devolvio el form con un codigo (error de validacion), revalidarlo
+    if (gcIn && gcIn.value.trim()) gcAplicar();
 
     var ids = (idsField.value || '').split(',').filter(Boolean);
 
@@ -385,7 +476,9 @@
         if (panel) panel.hidden = (val !== 'transferencia');
         var comp = document.getElementById('comprobante');
         if (comp) comp.required = (val === 'transferencia');
-        if (submit) {
+        var gcHid = document.getElementById('metodo-gc');
+        var gcCubre = !!(gcHid && !gcHid.disabled);   // la gift card paga todo
+        if (submit && !gcCubre) {
             submit.textContent = (val === 'mercadopago') ? 'Ir a pagar con Mercado Pago'
                 : (val === 'transferencia') ? 'Confirmar transferencia'
                 : 'Confirmar reserva';

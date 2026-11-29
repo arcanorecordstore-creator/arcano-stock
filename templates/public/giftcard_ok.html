@@ -1,0 +1,43 @@
+{% extends "public/base.html" %}
+
+{% block title %}Gift card &middot; Arcano Record Store{% endblock %}
+
+{% block content %}
+<section class="public-cuenta mp-retorno">
+    <h1 class="public-cuenta-title">&#127873; &iexcl;Recibimos tu pedido!</h1>
+    {% if reserva.metodo_pago == 'transferencia' %}
+    <p class="mp-retorno-text">Apenas confirmemos la transferencia te mandamos la gift card por mail a <strong>{{ reserva.email }}</strong>, en PDF y lista para regalar. Suele ser en el d&iacute;a.</p>
+    {% else %}
+    <p class="mp-retorno-text">No pudimos iniciar el pago online: te escribimos para coordinarlo. Cuando se confirme, te llega la gift card por mail a <strong>{{ reserva.email }}</strong>.</p>
+    {% endif %}
+    <a href="{{ url_for('home') }}" class="btn btn-primary">Ver el cat&aacute;logo</a>
+</section>
+
+{% if medir_compra %}
+<script>
+(function () {
+    // Compra de gift card por transferencia (con comprobante): GA4 'purchase' + Meta 'Purchase'.
+    var payload = {
+        transaction_id: 'reserva-{{ reserva.id }}',
+        value: {{ reserva.total_uyu or 0 }},
+        currency: 'UYU',
+        items: {{ purchase_items|tojson }}
+    };
+    var enviado = false;
+    function fire() {
+        if (enviado) return true;
+        if (typeof window.arcanoGA === 'function') {
+            enviado = true;
+            try { window.arcanoGA('purchase', payload); } catch (e) {}
+            return true;
+        }
+        return false;
+    }
+    if (!fire()) {
+        document.addEventListener('DOMContentLoaded', fire);
+        var n = 0, iv = setInterval(function () { if (fire() || ++n > 60) clearInterval(iv); }, 100);
+    }
+})();
+</script>
+{% endif %}
+{% endblock %}

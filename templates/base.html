@@ -66,12 +66,13 @@
                     {% endif %}
                 </a>
 
-                {% set gestion_activo = ep == 'contabilidad' or ep == 'ventas_panel' or ep.startswith('caja') or ep == 'pedidos' or ep == 'radar_demanda' or ep == 'estadisticas_web' or ep.startswith('admin_cliente') %}
+                {% set gestion_activo = ep == 'contabilidad' or ep == 'ventas_panel' or ep.startswith('caja') or ep == 'pedidos' or ep == 'radar_demanda' or ep == 'estadisticas_web' or ep.startswith('admin_cliente') or ep.startswith('admin_giftcard') %}
                 <div class="nav-group">
                     <button type="button" class="nav-link nav-group-btn {% if gestion_activo %}active{% endif %}" aria-haspopup="true" aria-expanded="false">Gesti&oacute;n <span class="nav-caret">&#9662;</span></button>
                     <div class="nav-group-menu">
                         <a href="{{ url_for('ventas_panel') }}" class="nav-link {% if ep == 'ventas_panel' %}active{% endif %}">Ventas</a>
                         <a href="{{ url_for('admin_clientes') }}" class="nav-link {% if ep.startswith('admin_cliente') %}active{% endif %}">Clientes</a>
+                        <a href="{{ url_for('admin_giftcards') }}" class="nav-link {% if ep.startswith('admin_giftcard') %}active{% endif %}">Gift cards</a>
                         <a href="{{ url_for('contabilidad') }}" class="nav-link {% if ep == 'contabilidad' %}active{% endif %}">Contabilidad</a>
                         <a href="{{ url_for('caja') }}" class="nav-link {% if ep.startswith('caja') %}active{% endif %}">Caja</a>
                         <a href="{{ url_for('pedidos') }}" class="nav-link {% if ep == 'pedidos' %}active{% endif %}">Pedidos</a>

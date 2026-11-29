@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block title %}Gift cards &middot; Arcano{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Gift cards</h1>
+        <p class="page-sub">Las que se vendieron por la web o cargaste a mano. Cuentan como venta el d&iacute;a que se pagan; cuando se usan, la parte pagada con gift card se descuenta en caja y contabilidad (no se cuenta dos veces).</p>
+    </div>
+    <div class="page-actions">
+        <a href="{{ url_for('public_giftcards') }}" target="_blank" rel="noopener" class="btn btn-ghost">Ver en la tienda &#8599;</a>
+    </div>
+</div>
+
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span class="kpi-label">Vendidas</span>
+        <span class="kpi-value">$ {{ '{:,.0f}'.format(tot.vendidas).replace(',', '.') }}</span>
+        <span class="kpi-foot">{{ tot.n_vendidas }} gift card{{ '' if tot.n_vendidas == 1 else 's' }}</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Ya usado</span>
+        <span class="kpi-value">$ {{ '{:,.0f}'.format(tot.usado).replace(',', '.') }}</span>
+        <span class="kpi-foot">en compras de discos</span>
+    </div>
+    <div class="kpi-card kpi-highlight">
+        <span class="kpi-label">Saldo sin usar</span>
+        <span class="kpi-value">$ {{ '{:,.0f}'.format(tot.saldo).replace(',', '.') }}</span>
+        <span class="kpi-foot">discos que todav&iacute;a deb&eacute;s entregar</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Esperando el pago</span>
+        <span class="kpi-value">{{ tot.n_pendientes }}</span>
+        <span class="kpi-foot">se activan al marcar la reserva Pagada</span>
+    </div>
+</div>
+
+<details class="gca-nueva">
+    <summary class="btn btn-ghost">+ Cargar una gift card vendida a mano</summary>
+    <form method="post" action="{{ url_for('admin_giftcard_nueva') }}" class="gca-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="form-row">
+            <div class="form-field"><label>Monto ($)</label><input type="number" name="monto" min="100" step="50" required></div>
+            <div class="form-field"><label>C&oacute;mo te pagaron</label>
+                <select name="metodo"><option value="efectivo">Efectivo</option><option value="transferencia">Transferencia</option><option value="mercadopago">Mercado Pago</option></select></div>
+        </div>
+        <div class="form-row">
+            <div class="form-field"><label>Para (va en el PDF)</label><input type="text" name="para" maxlength="120" required></div>
+            <div class="form-field"><label>De parte de <span class="form-field-hint">(opcional)</span></label><input type="text" name="de_parte" maxlength="120"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-field"><label>Comprador</label><input type="text" name="comprador" maxlength="200"></div>
+            <div class="form-field"><label>Email <span class="form-field-hint">(si lo pon&eacute;s, le llega el PDF)</span></label><input type="email" name="email" maxlength="200"></div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Crear gift card</button>
+        <p class="form-field-hint">Queda activa al instante y cuenta como venta de hoy (entra a la caja con el m&eacute;todo que elijas).</p>
+    </form>
+</details>
+
+{% if gcs %}
+<div class="cli-table-wrap">
+<table class="cli-table gca-table">
+    <thead>
+        <tr><th>C&oacute;digo</th><th>Estado</th><th class="num">Monto</th><th class="num">Saldo</th><th>Para / comprador</th><th>Vendida</th><th></th></tr>
+    </thead>
+    <tbody>
+        {% for g in gcs %}
+        <tr>
+            <td class="gca-cod">{{ g.codigo }}</td>
+            <td><span class="gca-estado gca-{{ g.estado }}">{{ {'pendiente': 'Esperando pago', 'activa': 'Activa', 'agotada': 'Usada', 'anulada': 'Anulada'}.get(g.estado, g.estado) }}</span></td>
+            <td class="num">$ {{ '{:,.0f}'.format(g.monto_inicial or 0).replace(',', '.') }}</td>
+            <td class="num">$ {{ '{:,.0f}'.format(g.saldo or 0).replace(',', '.') }}</td>
+            <td>
+                <strong>{{ g.para_nombre or '—' }}</strong>
+                <div class="gca-sub">{{ g.comprador_nombre or '' }}{% if g.comprador_email %} &middot; {{ g.comprador_email }}{% endif %}{% if g.reserva_compra_id %} &middot; <a href="{{ url_for('admin_reserva_detail', reserva_id=g.reserva_compra_id) }}" class="link">pedido #{{ g.reserva_compra_id }}</a>{% endif %}</div>
+                {% set _movs = g.movimientos|selectattr('tipo', 'in', ['uso', 'reintegro', 'ajuste'])|list %}
+                {% if _movs %}
+                <details class="gca-movs"><summary>{{ _movs|length }} movimiento{{ '' if _movs|length == 1 else 's' }}</summary>
+                    <ul>{% for m in _movs %}<li>{{ m.fecha.strftime('%d/%m/%Y') if m.fecha else '' }} &middot; {{ {'uso': 'Usada', 'reintegro': 'Devuelto', 'ajuste': 'Ajuste'}.get(m.tipo, m.tipo) }} $ {{ '{:,.0f}'.format(m.monto|abs).replace(',', '.') }}{% if m.reserva_id and m.tipo != 'ajuste' %} (<a href="{{ url_for('admin_reserva_detail', reserva_id=m.reserva_id) }}" class="link">pedido #{{ m.reserva_id }}</a>){% endif %}</li>{% endfor %}</ul>
+                </details>
+                {% endif %}
+            </td>
+            <td>{{ g.fecha_activacion.strftime('%d/%m/%Y') if g.fecha_activacion else '—' }}<div class="gca-sub">{{ {'mercadopago': 'Mercado Pago', 'transferencia': 'Transferencia', 'efectivo': 'Efectivo'}.get(g.metodo_pago or '', '') }}</div></td>
+            <td class="gca-acciones">
+                {% if g.estado != 'anulada' %}
+                <a href="{{ url_for('admin_giftcard_pdf', gc_id=g.id) }}" class="btn btn-ghost btn-xs">PDF</a>
+                {% endif %}
+                {% if g.estado in ('activa', 'agotada') %}
+                <form method="post" action="{{ url_for('admin_giftcard_reenviar', gc_id=g.id) }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-ghost btn-xs"{% if not g.comprador_email %} disabled title="No tiene email"{% endif %}>Reenviar mail</button>
+                </form>
+                {% endif %}
+                {% if g.estado == 'activa' and (g.usado_uyu or 0) <= 0 %}
+                <form method="post" action="{{ url_for('admin_giftcard_anular', gc_id=g.id) }}" onsubmit="return confirm('¿Anular la gift card {{ g.codigo }}? Deja de servir y sale de la caja y de la contabilidad (si devolviste la plata).');">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-ghost btn-xs gca-anular">Anular</button>
+                </form>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+</div>
+{% else %}
+<p class="page-sub">Todav&iacute;a no hay gift cards. Se compran en la tienda, en <a href="{{ url_for('public_giftcards') }}" class="link" target="_blank" rel="noopener">/gift-cards</a>.</p>
+{% endif %}
+
+<style>
+.gca-nueva { margin: 18px 0 22px; }
+.gca-nueva > summary { list-style: none; cursor: pointer; display: inline-flex; }
+.gca-nueva > summary::-webkit-details-marker { display: none; }
+.gca-form { margin-top: 12px; max-width: 640px; }
+.gca-cod { font-variant-numeric: tabular-nums; letter-spacing: .04em; white-space: nowrap; font-weight: 600; }
+.gca-sub { font-size: 12px; color: var(--text-4); margin-top: 2px; }
+.gca-estado { display: inline-block; font-size: 11px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border-2); white-space: nowrap; }
+.gca-activa { background: #E9D1AF; color: #3D3033; border-color: #E9D1AF; }
+.gca-pendiente { color: var(--text-2); }
+.gca-agotada, .gca-anulada { color: var(--text-4); }
+.gca-acciones { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.gca-acciones form { margin: 0; }
+.gca-movs { margin-top: 4px; font-size: 12px; color: var(--text-3); }
+.gca-movs summary { cursor: pointer; }
+.gca-movs ul { margin: 4px 0 0; padding-left: 16px; }
+</style>
+{% endblock %}

@@ -378,6 +378,9 @@ def contabilidad(periodo: str = "mes_actual", desde: str = None, hasta: str = No
     vendidos_personal = [d for d in vendidos if (d.origen or "arcano") == "personal"]
 
     ingresos_uyu = sum((d.precio_mostrar or d.precio_uyu or 0) * d.copias_facturadas for d in vendidos)
+    # Gift cards: + las vendidas en el periodo, - lo que se pago con gift card
+    giftcards_vendidas_uyu, giftcards_usadas_uyu = _giftcards_en_rango(inicio_dt, fin_dt)
+    ingresos_uyu += giftcards_vendidas_uyu - giftcards_usadas_uyu
     ingresos_personal_uyu = sum((d.precio_mostrar or d.precio_uyu or 0) * d.copias_facturadas for d in vendidos_personal)
     ingresos_arcano_uyu = ingresos_uyu - ingresos_personal_uyu
 
@@ -484,6 +487,8 @@ def contabilidad(periodo: str = "mes_actual", desde: str = None, hasta: str = No
         # futura; para MOSTRAR el rango se usa hoy, que es lo que el usuario espera leer.
         "fin": (today_uy() if fin.year >= 2100 else fin).strftime("%d/%m/%Y"),
         "ingresos_uyu": round(ingresos_uyu, 2),
+        "giftcards_vendidas_uyu": giftcards_vendidas_uyu,
+        "giftcards_usadas_uyu": giftcards_usadas_uyu,
         "costo_discos_uyu": round(costo_discos_uyu, 2),
         "unidades_vendidas": unidades_vendidas,
         "titulos_vendidos": len(vendidos),
@@ -567,6 +572,30 @@ def _periodo_anterior(periodo: str):
     return None, None
 
 
+def _giftcards_en_rango(inicio_dt, fin_dt):
+    """(vendidas, usadas) en pesos dentro del rango. Decision de Facundo (nov-2026): la
+    gift card es VENTA el dia que se paga; cuando se usa, el disco cuenta como vendido
+    con su precio y esa parte se RESTA (si no, la misma plata se contaria dos veces).
+    El uso se fecha con la venta de los discos de esa compra."""
+    try:
+        from models import GiftCard, Reserva
+        vendidas = sum((g.monto_inicial or 0) for g in GiftCard.query.filter(
+            GiftCard.fecha_activacion >= inicio_dt, GiftCard.fecha_activacion < fin_dt,
+            GiftCard.estado != "anulada").all())
+        usadas = 0.0
+        for r in Reserva.query.filter(Reserva.giftcard_id.isnot(None),
+                                      Reserva.giftcard_descuento_uyu > 0).all():
+            if not (bool(r.pagado) or r.estado == "Pagada"):
+                continue
+            fv = [it.disc.fecha_venta for it in r.items if it.disc_id and it.disc and it.disc.fecha_venta]
+            f = min(fv) if fv else (r.fecha_actualizacion or r.fecha)
+            if f and inicio_dt <= f < fin_dt:
+                usadas += float(r.giftcard_descuento_uyu or 0)
+        return round(vendidas, 2), round(usadas, 2)
+    except Exception:
+        return 0.0, 0.0
+
+
 def _resumen_rango(inicio, fin):
     """Resultado OPERATIVO de un rango de fechas: ingresos de las ventas menos el
     costo de los discos de ARCANO vendidos (los personales no le costaron nada al
@@ -581,6 +610,8 @@ def _resumen_rango(inicio, fin):
         .filter(Disc.fecha_venta >= inicio_dt).filter(Disc.fecha_venta < fin_dt).all()
     )
     ingresos = sum((d.precio_mostrar or d.precio_uyu or 0) * d.copias_facturadas for d in vendidos)
+    _gcv, _gcu = _giftcards_en_rango(inicio_dt, fin_dt)
+    ingresos += _gcv - _gcu
     # Costo SOLO de los de arcano (excluye personales), igual que costo_discos_uyu.
     costo = sum(
         d.costo_real_uyu * d.copias_facturadas

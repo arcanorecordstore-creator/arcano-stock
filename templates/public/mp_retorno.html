@@ -4,7 +4,10 @@
 
 {% block content %}
 <section class="public-cuenta mp-retorno">
-    {% if estado_mp == 'approved' or (reserva and reserva.pagado) %}
+    {% if reserva and reserva.es_compra_giftcard and (estado_mp == 'approved' or reserva.pagado) %}
+        <h1 class="public-cuenta-title">&#127873; &iexcl;Listo, gift card comprada!</h1>
+        <p class="mp-retorno-text">Te la mandamos por mail a <strong>{{ reserva.email }}</strong> en PDF, lista para imprimir o reenviar por WhatsApp. Si no la ves en unos minutos, revis&aacute; la carpeta de spam.</p>
+    {% elif estado_mp == 'approved' or (reserva and reserva.pagado) %}
         <h1 class="public-cuenta-title">&#127881; &iexcl;Pago confirmado!</h1>
         <p class="mp-retorno-text">Gracias por tu compra. Te lleg&oacute; un mail con el detalle. En breve te escribimos por WhatsApp para coordinar la entrega.</p>
     {% elif estado_mp == 'pending' or estado_mp == 'in_process' %}
