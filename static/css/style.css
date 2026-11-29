@@ -13470,7 +13470,10 @@ html[data-theme="light"] .public-disc-generos .public-tag:hover { background: #3
 .ck-giftcard { margin: 0 0 22px; padding: 14px; border: 1px dashed var(--border-2); border-radius: 12px; }
 .ck-gc-label { display: block; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-2); margin-bottom: 8px; }
 .ck-gc-row { display: flex; gap: 8px; }
-.ck-gc-row input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.ck-gc-row { align-items: center; }
+.ck-gc-field { flex: 1; min-width: 0; margin: 0 !important; }
+.ck-gc-row input { text-transform: uppercase; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.ck-gc-row input::placeholder { text-transform: none; letter-spacing: 0; }
 .ck-gc-row input[readonly] { background: var(--bg-1); color: var(--text-1); border-color: #E9D1AF; }
 .ck-gc-msg { margin: 8px 0 0; font-size: 13px; color: #f87171; }
 .ck-gc-msg.is-ok { color: var(--text-1); }

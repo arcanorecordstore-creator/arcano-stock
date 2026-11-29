@@ -66,9 +66,11 @@
         <div class="ck-pago">
             {# Gift card: se valida en vivo y descuenta del total (v6.74) #}
             <div class="ck-giftcard">
-                <label for="giftcard_codigo" class="ck-gc-label">&iquest;Ten&eacute;s una gift card?</label>
+                <label for="giftcard_codigo" class="ck-gc-label">&iquest;Ten&eacute;s un c&oacute;digo de descuento o gift card?</label>
                 <div class="ck-gc-row">
-                    <input type="text" id="giftcard_codigo" name="giftcard_codigo" value="{{ form.giftcard_codigo or '' }}" placeholder="ARC-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20">
+                    <div class="form-field ck-gc-field">
+                        <input type="text" id="giftcard_codigo" name="giftcard_codigo" value="{{ form.giftcard_codigo or '' }}" placeholder="Escrib&iacute; el c&oacute;digo ac&aacute;" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20">
+                    </div>
                     <button type="button" class="btn btn-ghost btn-sm" id="gc-aplicar">Aplicar</button>
                 </div>
                 <p class="ck-gc-msg" id="gc-msg" role="status" hidden></p>
