@@ -692,9 +692,20 @@ def scrape_url(url: str) -> ScrapeResult:
             error=f"El sitio devolvio status HTTP {resp.status_code}.",
         )
 
-    html = resp.text or ""
+    return parse_html(resp.text or "", url)
+
+
+def parse_html(html: str, url: str = "") -> ScrapeResult:
+    """Lee la pagina de un disco de deejay.de que YA tenemos (la manda el Chrome de
+    Facundo con el boton 'Enviar a Arcano': desde nov-2026 deejay bloquea a los
+    programas, pero no a su navegador). Mismo resultado que scrape_url."""
+    html = html or ""
     if len(html) > MAX_HTML_BYTES:
         html = html[:MAX_HTML_BYTES]
+    if not url:
+        m = re.search(r'property="og:url"\s+content="([^"]+)"', html) or \
+            re.search(r'content="([^"]+)"\s+property="og:url"', html)
+        url = m.group(1) if m else ""
 
     lower_html = html.lower()
     if "cf-challenge" in lower_html or "just a moment" in lower_html or "checking your browser" in lower_html:

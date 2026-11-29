@@ -53,7 +53,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.64"
+APP_VERSION = "6.65"
 import metrics
 import auth
 import mailer
@@ -774,6 +774,11 @@ self.addEventListener('notificationclick', function(e){
         app.config["SAMPLES_DIR"] = samples_path
     else:
         app.config["SAMPLES_DIR"] = os.path.join(app.static_folder, "samples")
+
+    # Paginas de deejay.de que manda el boton "Enviar a Arcano" (privado: no se sirve)
+    _dbp = os.environ.get("DATABASE_PATH", "").strip()
+    app.config["IMPORTS_DIR"] = os.path.join(
+        os.path.dirname(_dbp) if _dbp else app.instance_path, "importados_deejay")
 
     @app.route("/sample/<path:filename>")
     def serve_sample(filename):
@@ -2878,7 +2883,13 @@ def register_routes(app: Flask) -> None:
         api_key_set = bool(config.ANTHROPIC_API_KEY)
         _sweep_samples_huerfanos()
         if request.method == "POST":
-            urls_raw = (request.form.get("url") or "").strip()
+            _imp_id = (request.form.get("importado") or "").strip()
+            importado = _leer_importado(_imp_id) if _imp_id else None
+            if _imp_id and not importado:
+                flash("Esa p&aacute;gina ya se us&oacute; o venci&oacute;. Volv&eacute; a apretar "
+                      "el bot&oacute;n &laquo;Enviar a Arcano&raquo; en deejay.de.", "error")
+                return redirect(url_for("disc_new_combo"))
+            urls_raw = "" if importado else (request.form.get("url") or "").strip()
             urls = []
             for _linea in urls_raw.splitlines():
                 _u = _linea.strip()
@@ -2887,7 +2898,7 @@ def register_routes(app: Flask) -> None:
             files = [f for f in request.files.getlist("videos") if f and f.filename]
             ss_file = request.files.get("screenshot")
             _hay_ss = bool(ss_file and ss_file.filename)
-            if not urls and not files and not _hay_ss:
+            if not urls and not files and not _hay_ss and not importado:
                 flash("Pegá un link de Deejay.de, subí un screenshot, subí videos, o combinalos.", "error")
                 return redirect(url_for("disc_new_combo"))
             # Varios links: van por el flujo por lotes de siempre (a la ficha, de a uno).
@@ -2909,13 +2920,20 @@ def register_routes(app: Flask) -> None:
                 source_url = None
                 total_cost = 0.0
 
-                # 1) URL (Deejay.de) -> datos + tracklist + portada
+                # 1) URL (Deejay.de) -> datos + tracklist + portada. Si la pagina llego
+                #    con el boton "Enviar a Arcano", se usa esa (ya leida, con su portada).
+                if importado:
+                    url = (importado.get("data") or {}).get("source_url") or "pagina enviada"
+                    cover_local = importado.get("cover_local")
+                    _borrar_importado(_imp_id)
                 if url:
-                    result = scraper.scrape_url(url)
+                    result = (scraper.ScrapeResult(ok=bool(importado.get("ok")), data=importado.get("data") or {},
+                                                   error=importado.get("error"))
+                              if importado else scraper.scrape_url(url))
                     if result.ok:
                         data = dict(result.data)
-                        source_url = data.get("source_url") or url
-                        if data.get("cover_url"):
+                        source_url = data.get("source_url") or (None if importado else url)
+                        if data.get("cover_url") and not cover_local:
                             covers_dir = app.config["COVERS_DIR"]
                             try:
                                 cl = scraper.download_cover(data["cover_url"], covers_dir)
@@ -3034,10 +3052,19 @@ def register_routes(app: Flask) -> None:
                 flash(f"Se rompió procesando: {type(e).__name__}: {e}", "error")
                 return redirect(url_for("disc_new_combo"))
 
+        _imp_id = (request.args.get("importado") or "").strip()
+        importado = _leer_importado(_imp_id) if _imp_id else None
+        if importado and not importado.get("ok"):
+            flash("Lleg&oacute; la p&aacute;gina pero no pude leer el disco: "
+                  + str(importado.get("error") or "") + " &iquest;Era la p&aacute;gina de un disco?", "error")
+            _borrar_importado(_imp_id)
+            importado = None
         return render_template(
             "disc_combo.html",
             api_key_set=api_key_set,
             failed_url=session.pop("scrape_failed_url", None),
+            importado=importado, importado_id=(_imp_id if importado else None),
+            bookmarklet_href=_bookmarklet_href(),
         )
 
     @app.route("/admin/discs/new/combo/review", methods=["GET", "POST"])
@@ -7356,6 +7383,117 @@ def register_routes(app: Flask) -> None:
         except Exception as e:
             flash(f"No se pudo regenerar: {e}", "error")
         return redirect(url_for("settings_page"))
+
+    # ------------------------------------------------------------------
+    # Boton de favoritos "Enviar a Arcano" (como el del Drop Hunter): desde la pagina
+    # del disco en deejay.de, el Chrome de Facundo manda la pagina + la portada.
+    # deejay bloquea a los programas (Cloudflare) pero no a su navegador. La pagina
+    # se lee aca, se guarda unas horas y se abre "Agregar disco" con todo cargado.
+    # Auth: la clave del Drop Hunter va dentro del boton (el boton solo se ve en el admin).
+    # ------------------------------------------------------------------
+    import re as _re_imp
+
+    def _importado_path(imp_id):
+        if not imp_id or not _re_imp.fullmatch(r"[a-f0-9]{20}", str(imp_id)):
+            return None
+        return os.path.join(app.config["IMPORTS_DIR"], f"{imp_id}.json")
+
+    def _leer_importado(imp_id):
+        p = _importado_path(imp_id)
+        if not p or not os.path.exists(p):
+            return None
+        try:
+            import json as _json
+            with open(p, encoding="utf-8") as fh:
+                return _json.load(fh)
+        except Exception:
+            return None
+
+    def _borrar_importado(imp_id):
+        p = _importado_path(imp_id)
+        try:
+            if p and os.path.exists(p):
+                os.remove(p)
+        except Exception:
+            pass
+
+    def _bookmarklet_href():
+        """El javascript: del boton de favoritos, con la direccion de esta web y la clave."""
+        from urllib.parse import quote as _q
+        import json as _json
+        base = _base_publica().rstrip("/")
+        js = ("(async function(){"
+              "var A=" + _json.dumps(base) + ",K=" + _json.dumps(_dh_api_key()) + ";"
+              "if(!/deejay\\.de$/.test(location.hostname)){alert('Arcano: abri primero la pagina de un disco en deejay.de');return;}"
+              "var w=window.open('about:blank','arcanoAlta');"
+              "try{"
+              "var html=document.documentElement.outerHTML;"
+              "var a=document.querySelector('a[href*=\"/images/xl/\"]');"
+              "var src=a?a.href:((document.querySelector('meta[property=\"og:image\"]')||{}).content||'');"
+              "var blob=null;"
+              "if(src){try{var r=await fetch(src,{credentials:'include'});var ct=r.headers.get('content-type')||'';if(r.ok&&ct.indexOf('image')===0){blob=await r.blob();}}catch(e){}}"
+              "var f=document.createElement('form');f.method='POST';f.action=A+'/api/deejay/importar';f.enctype='multipart/form-data';f.target='arcanoAlta';f.style.display='none';"
+              "function addFile(n,b,fn){var i=document.createElement('input');i.type='file';i.name=n;var dt=new DataTransfer();dt.items.add(new File([b],fn,{type:b.type||'application/octet-stream'}));i.files=dt.files;f.appendChild(i);}"
+              "function addTxt(n,v){var i=document.createElement('input');i.type='hidden';i.name=n;i.value=v;f.appendChild(i);}"
+              "addFile('pagina',new Blob([html],{type:'text/html'}),'pagina.html');"
+              "if(blob){addFile('cover',blob,'cover.jpg');}"
+              "addTxt('url',location.href.split('#')[0]);addTxt('k',K);"
+              "document.body.appendChild(f);f.submit();f.remove();"
+              "}catch(e){if(w){w.close();}alert('Arcano: no se pudo enviar ('+e+')');}"
+              "})();")
+        return "javascript:" + _q(js, safe="")
+
+    @app.route("/api/deejay/importar", methods=["POST"])
+    def api_deejay_importar():
+        """Recibe la pagina de deejay.de que manda el boton de favoritos y abre el alta."""
+        import hmac
+        import json as _json
+        import secrets as _sec
+        import time as _time
+        esperada = _dh_api_key()
+        recibida = (request.form.get("k") or "").strip()
+        if not esperada or not recibida or not hmac.compare_digest(recibida, esperada):
+            return ("Arcano: el boton de favoritos esta desactualizado (la clave cambio). "
+                    "Volve a instalarlo desde Agregar disco."), 401
+        fs = request.files.get("pagina")
+        if not fs:
+            return "Arcano: no llego la pagina.", 400
+        raw = fs.read()
+        html = None
+        for enc in ("utf-8", "cp1252", "latin-1"):
+            try:
+                html = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        res = scraper.parse_html(html or "", (request.form.get("url") or "").strip())
+        os.makedirs(app.config["IMPORTS_DIR"], exist_ok=True)
+        # Limpieza: lo que quedo sin usar de mas de un dia
+        try:
+            for fn in os.listdir(app.config["IMPORTS_DIR"]):
+                fp = os.path.join(app.config["IMPORTS_DIR"], fn)
+                if _time.time() - os.path.getmtime(fp) > 86400:
+                    os.remove(fp)
+        except Exception:
+            pass
+        imp_id = _sec.token_hex(10)
+        info = {"ok": bool(res.ok), "error": res.error, "data": res.data or {}, "cover_local": None}
+        cover_fs = request.files.get("cover")
+        if res.ok and cover_fs:
+            try:
+                from PIL import Image as _PIL
+                covers_dir = app.config["COVERS_DIR"]
+                fn = f"deejay_{_sec.token_hex(8)}.jpg"
+                with _PIL.open(cover_fs.stream) as img:
+                    img.load()
+                    if img.width >= 100 and img.height >= 100:
+                        img.convert("RGB").save(os.path.join(covers_dir, fn), "JPEG", quality=92)
+                        info["cover_local"] = convertir_cover_a_webp(os.path.join(covers_dir, fn))
+            except Exception:
+                info["cover_local"] = None
+        with open(os.path.join(app.config["IMPORTS_DIR"], f"{imp_id}.json"), "w", encoding="utf-8") as fh:
+            _json.dump(info, fh, ensure_ascii=False)
+        return redirect(url_for("disc_new_combo", importado=imp_id), code=303)
 
     @app.route("/api/disco", methods=["POST"])
     def api_crear_disco():

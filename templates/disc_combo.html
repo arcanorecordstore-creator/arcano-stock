@@ -27,7 +27,20 @@
 
         <form method="post" enctype="multipart/form-data" action="{{ url_for('disc_new_combo') }}" id="combo-form">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-            <div class="combo-field">
+            {% if importado %}
+            {% set _d = importado.data or {} %}
+            <input type="hidden" name="importado" value="{{ importado_id }}">
+            <div class="combo-importado">
+                {% if importado.cover_local %}<img src="{{ url_for('serve_cover', filename=importado.cover_local) }}" alt="" class="combo-importado-cover">{% endif %}
+                <div>
+                    <span class="combo-importado-tag">&#10003; P&aacute;gina recibida de deejay.de</span>
+                    <strong class="combo-importado-tit">{{ _d.artista or '?' }} &mdash; {{ _d.titulo or 'Sin t&iacute;tulo'|safe }}</strong>
+                    <span class="combo-importado-sub">{{ _d.sello or '' }}{% if _d.catalogo %} &middot; {{ _d.catalogo }}{% endif %} &middot; {{ (_d.tracks or [])|length }} tema{{ '' if (_d.tracks or [])|length == 1 else 's' }}{% if not importado.cover_local %} &middot; <em>sin portada (subila despu&eacute;s)</em>{% endif %}</span>
+                    <span class="combo-hint">Si quer&eacute;s, sum&aacute; los videos abajo. Despu&eacute;s toc&aacute; el bot&oacute;n de abajo para revisar y crear la ficha.</span>
+                </div>
+            </div>
+            {% endif %}
+            <div class="combo-field"{% if importado %} hidden{% endif %}>
                 <label for="url" class="combo-label">1 &middot; Link(s) de Deejay.de <span class="combo-opt">(opcional)</span></label>
                 <textarea id="url" name="url" class="combo-url" rows="3" placeholder="https://www.deejay.de/...&#10;Peg&aacute; uno o varios (uno por l&iacute;nea)" autocomplete="off"></textarea>
                 <span class="combo-hint">De ac&aacute; salen artista, t&iacute;tulo, sello, a&ntilde;o, portada y el tracklist. Pod&eacute;s pegar <strong>varios</strong> (uno por l&iacute;nea): se cargan de a uno, como antes. Con videos, un disco por vez.</span>
@@ -84,6 +97,17 @@
 .combo-url{width:100%;font-family:inherit;font-size:14px;resize:vertical;min-height:82px;line-height:1.5;}
 .combo-hint{display:block;font-size:12.5px;color:var(--text-3,#888);margin-top:6px;line-height:1.5;}
 </style>
+<section class="upload-card combo-bm">
+    <h2 class="combo-bm-tit">Bot&oacute;n &laquo;Enviar a Arcano&raquo; para Chrome</h2>
+    <p class="combo-hint">deejay.de bloquea a los programas, as&iacute; que a veces el link no se puede leer desde ac&aacute;. Con este bot&oacute;n, tu Chrome le manda a la web la p&aacute;gina del disco que ya ten&eacute;s abierta, con la portada (igual que el del Drop Hunter).</p>
+    <p><a class="btn btn-primary combo-bm-btn" href="{{ bookmarklet_href }}" onclick="alert('Arrastr&aacute; este bot&oacute;n a la barra de favoritos de Chrome (no lo toques ac&aacute;).'); return false;">&#128191; Enviar a Arcano</a></p>
+    <ol class="combo-bm-pasos">
+        <li>Si no ves la barra de favoritos: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>.</li>
+        <li>Arrastr&aacute; el bot&oacute;n de arriba hasta esa barra y soltalo.</li>
+        <li>Uso: abr&iacute; el disco en deejay.de y toc&aacute; el favorito. Se abre esta p&aacute;gina con el disco cargado.</li>
+        <li>Si alguna vez regener&aacute;s la clave del Drop Hunter en Ajustes, volv&eacute; a instalar el bot&oacute;n.</li>
+    </ol>
+</section>
 {% endblock %}
 
 {% block scripts %}
