@@ -13357,3 +13357,18 @@ body .filtro-menu-panel .filter-count { background: transparent !important; colo
 .filtro-decada:has(input:checked) { background: #E9D1AF; border-color: #E9D1AF; color: #3D3033; }
 .filtro-decada.is-disabled { opacity: .35; cursor: default; }
 .filtro-decada.is-disabled:hover { border-color: var(--border-2); }
+
+/* ===== Ficha: datos del disco con rotulo, mas visibles (v6.69) ===== */
+.public-disc-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 14px 22px;
+    margin: 0 0 18px; padding: 16px 0; border-top: 1px solid var(--border-1); border-bottom: 1px solid var(--border-1); }
+.pdd-item { min-width: 0; }
+.pdd-item dt { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-4); margin: 0 0 5px; }
+.pdd-item dd { margin: 0; font-size: 15px; font-weight: 500; color: var(--text-1); line-height: 1.35; overflow-wrap: anywhere; }
+.pdd-item dd a { color: inherit; text-decoration: underline; text-decoration-color: var(--border-2); text-underline-offset: 3px; transition: text-decoration-color .2s ease; }
+.pdd-item dd a:hover { text-decoration-color: currentColor; }
+.pdd-item-cond { grid-column: span 2; }
+.pdd-cond { display: inline-block; padding: 4px 11px; border-radius: 999px; background: #E9D1AF; color: #3D3033; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+@media (max-width: 480px) {
+    .public-disc-datos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pdd-item dd { font-size: 14px; }
+}

@@ -214,13 +214,17 @@
         <p class="public-disc-lead">{{ disc.descripcion_publica }}</p>
         {% endif %}
 
-        <div class="public-disc-meta">
-            {% if disc.sello %}<span>{{ disc.sello }}</span>{% endif %}
-            {% if disc.anio %}<span>{{ disc.anio }}</span>{% endif %}
-            {% if disc.formato %}<span>{{ disc.formato }}</span>{% endif %}
-            {% if disc.pais %}<span>{{ disc.pais }}</span>{% endif %}
-            {% if disc.condicion %}<span>{{ disc.condicion }}</span>{% endif %}
-        </div>
+        {# Datos del disco con su rotulo (mas visibles, pedido de Facundo nov-2026). Sello,
+           anio y pais llevan al catalogo filtrado por ese dato. #}
+        {% if disc.sello or disc.anio or disc.formato or disc.pais or disc.condicion %}
+        <dl class="public-disc-datos">
+            {% if disc.sello %}<div class="pdd-item"><dt>Sello</dt><dd><a href="{{ url_for('home', sello=disc.sello) }}#catalogo">{{ disc.sello }}</a></dd></div>{% endif %}
+            {% if disc.anio %}<div class="pdd-item"><dt>A&ntilde;o</dt><dd><a href="{{ url_for('home', anio_desde=disc.anio, anio_hasta=disc.anio) }}#catalogo">{{ disc.anio }}</a></dd></div>{% endif %}
+            {% if disc.formato %}<div class="pdd-item"><dt>Formato</dt><dd>{{ disc.formato }}</dd></div>{% endif %}
+            {% if disc.pais %}<div class="pdd-item"><dt>Pa&iacute;s</dt><dd><a href="{{ url_for('home', pais=disc.pais) }}#catalogo">{{ disc.pais }}</a></dd></div>{% endif %}
+            {% if disc.condicion %}<div class="pdd-item pdd-item-cond"><dt>Condici&oacute;n</dt><dd><span class="pdd-cond">{{ disc.condicion }}</span></dd></div>{% endif %}
+        </dl>
+        {% endif %}
 
         {% if disc.es_tip %}
         <div class="public-disc-badges">
