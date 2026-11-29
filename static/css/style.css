@@ -13372,3 +13372,12 @@ body .filtro-menu-panel .filter-count { background: transparent !important; colo
     .public-disc-datos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .pdd-item dd { font-size: 14px; }
 }
+
+/* ===== Ficha: rotulo Genero + el fondo difuminado no vela lo de arriba (v6.70) ===== */
+.pdd-rotulo { display: block; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-4); margin: 0 0 8px; }
+.public-disc-generos .public-disc-tags { margin-bottom: 24px; }
+a.public-tag { text-decoration: none; transition: color .2s ease, background-color .2s ease; }
+a.public-tag:hover { color: var(--text-1); }
+/* El fondo con la tapa difuminada arranca arriba de todo de la pagina y quedaba
+   pintado ENCIMA de la barra de anuncio, la de crear cuenta y "Volver al catalogo". */
+.public-anuncio-bar, .public-cuenta-bar, .public-back { position: relative; z-index: 2; }

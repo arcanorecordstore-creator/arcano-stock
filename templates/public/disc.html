@@ -239,10 +239,13 @@
         {% endif %}
 
         {% if disc_generos %}
-        <div class="public-disc-tags">
-            {% for g in disc_generos %}
-            <span class="public-tag">{{ g }}</span>
-            {% endfor %}
+        <div class="public-disc-generos">
+            <span class="pdd-rotulo">G&eacute;nero</span>
+            <div class="public-disc-tags">
+                {% for g in disc_generos %}
+                <a class="public-tag" href="{{ url_for('home', genero=g) }}#catalogo">{{ g }}</a>
+                {% endfor %}
+            </div>
         </div>
         {% endif %}
 
