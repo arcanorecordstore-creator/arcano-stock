@@ -98,6 +98,16 @@
     </div>
 </section>
 
+{% for p in pagos_sueltos %}
+<div class="flash flash-warning" style="margin-bottom:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
+    <span style="flex:1 1 260px;min-width:0;"><strong>Pago de Mercado Pago para revisar: {{ money(p.monto) }}</strong> &middot; pago {{ p.payment_id }} &middot; {{ p.fecha|hora_uy('%d/%m %H:%M') }}<br>{{ p.motivo }}</span>
+    <form method="post" action="{{ url_for('admin_mp_pago_suelto_resuelto', pago_id=p.id) }}" onsubmit="return confirm('&iquest;Ya lo resolviste (devolviste la plata o cargaste la venta)? El aviso se va.');">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm">Ya lo resolv&iacute;</button>
+    </form>
+</div>
+{% endfor %}
+
 <div class="reserva-filters">
     <a href="{{ url_for('admin_reservas', q=f_q or None) }}" class="reserva-filter-chip {% if not filtro_estado %}active{% endif %}">
         Todas ({{ contadores.Pendiente + contadores.Pagada + contadores.Cancelada }})

@@ -1204,6 +1204,9 @@ class Reserva(db.Model):
     mp_preference_id = db.Column(db.String(120), nullable=True)
     mp_payment_id = db.Column(db.String(120), nullable=True)
     mp_status = db.Column(db.String(30), nullable=True)  # approved / pending / rejected
+    # Referencia que se manda a Mercado Pago: "<id>-<codigo al azar>". El numero de una
+    # reserva borrada se reutiliza; el codigo evita que un pago viejo confirme otra.
+    mp_ref = db.Column(db.String(40), nullable=True)
     total_cobrado_uyu = db.Column(db.Float, nullable=True)  # total + recargo cobrado
 
     # Gift card usada para pagar esta compra (parte o todo). El descuento es lo que se
@@ -1333,6 +1336,40 @@ class Reserva(db.Model):
             r = float(self.total_cobrado_uyu) - self.total_a_pagar
             return round(r, 2) if r > 0.5 else 0.0
         return 0.0
+
+    @property
+    def giftcard_usado_uyu(self) -> float:
+        """Lo que de VERDAD se desconto de la gift card en esta compra (usos menos
+        reintegros). No es lo mismo que el descuento prometido en el checkout."""
+        if not self.giftcard_id:
+            return 0.0
+        movs = GiftCardMovimiento.query.filter_by(gift_card_id=self.giftcard_id, reserva_id=self.id).all()
+        return round(sum(m.monto for m in movs if m.tipo == "uso")
+                     - sum(m.monto for m in movs if m.tipo == "reintegro"), 2)
+
+    def giftcard_en_libros(self, con_envio=False):
+        """(monto, fecha) que Caja y Contabilidad restan como "pagado con gift card".
+        Nunca mas que lo realmente usado NI que lo que esta reserva ya sumo como venta:
+        una Mystery Box sin discos asignados todavia no conto como venta, entonces no
+        hay nada que compensar (antes restaba igual y dejaba la caja en negativo)."""
+        usado = self.giftcard_usado_uyu
+        if usado <= 0:
+            return 0.0, None
+        venta, fechas = 0.0, []
+        for it in self.items_efectivos:
+            d = it.disco
+            if d is None or d.estado != "Vendido" or not d.fecha_venta:
+                continue
+            _g = d.venta_grupo or ""
+            if _g != f"r{self.id}" and _g[:1] == "r" and _g[1:].isdigit():
+                continue   # lo vendio OTRA reserva
+            venta += max(0.0, (d.precio_mostrar or d.precio_uyu or 0) * d.copias_facturadas
+                         - d.sena_efectiva)
+            fechas.append(d.fecha_venta)
+        if con_envio:
+            venta += (self.envio_costo_uyu or 0)
+        return (round(min(usado, venta), 2),
+                min(fechas) if fechas else (self.fecha_actualizacion or self.fecha))
 
     @property
     def es_compra_giftcard(self) -> bool:
@@ -1571,6 +1608,22 @@ class GiftCardMovimiento(db.Model):
     reserva_id = db.Column(db.Integer, nullable=True, index=True)
     fecha = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     nota = db.Column(db.String(300), nullable=True)
+
+
+class MpPagoSuelto(db.Model):
+    """Pago APROBADO de Mercado Pago que no se pudo aplicar a ningun pedido (el pedido
+    se borro, no era por MP, o su gift card ya no tenia saldo). La plata entro a MP: se
+    muestra en Reservas hasta que Facundo lo resuelve (devolver o cargar la venta)."""
+    __tablename__ = "mp_pagos_sueltos"
+
+    id = db.Column(db.Integer, primary_key=True)
+    payment_id = db.Column(db.String(60), unique=True, nullable=False, index=True)
+    monto = db.Column(db.Float, nullable=False, default=0.0)
+    referencia = db.Column(db.String(60), nullable=True)
+    motivo = db.Column(db.String(400), nullable=True)
+    reserva_id = db.Column(db.Integer, nullable=True)
+    fecha = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    resuelto = db.Column(db.Boolean, nullable=False, default=False)
 
 
 TIPOS_MOV_CAJA = ["ingreso", "egreso"]
@@ -2448,6 +2501,7 @@ def _migrate_schema(app):
                 # Gift cards (v6.72)
                 "giftcard_id": "INTEGER",
                 "giftcard_descuento_uyu": "FLOAT DEFAULT 0",
+                "mp_ref": "VARCHAR(40)",
             }
             for _col, _ddl in _radds.items():
                 if _col not in _rcols:

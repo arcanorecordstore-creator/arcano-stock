@@ -41,7 +41,9 @@ TABLE_LABELS = {'discs':'Discos / ventas', 'reservas':'Reservas', 'clientes':'Cl
 # play_events NO se registra (v5.77): cada escucha publica de la tienda escribia 2 filas
 # en el historial (una tambien por el contador del track) -> crecia sin limite y un bot
 # podia llenar el disco de Render. Las escuchas son estadistica, no algo para "deshacer".
-TRACKED = set(TABLE_LABELS) | {'reserva_items', 'tracks', 'disc_images', 'status_history', 'cliente_favoritos', 'archived_records'}
+TRACKED = set(TABLE_LABELS) | {'reserva_items', 'tracks', 'disc_images', 'status_history', 'cliente_favoritos', 'archived_records',
+                               # sin estas, Deshacer restauraba la compra pero no el saldo
+                               'gift_cards', 'gift_card_movimientos'}
 # Columnas que, si son lo UNICO que cambio en un UPDATE, no vale la pena registrar
 # (el contador de escuchas, la marca de "ultima modificacion").
 IGNORED_COLS = {'play_count', 'fecha_modificacion', 'meta_capi_enviado'}
@@ -168,7 +170,8 @@ def restore_batch(batch):
     for (table, rid), (before, after) in combined.items():
         current = conn.execute(text(f'SELECT * FROM "{table}" WHERE id=:id'), {'id':rid}).mappings().first()
         if (dict(current) if current else None) != after:
-            raise ValueError(f'El registro {TABLE_LABELS.get(table, table)} #{rid} cambió después. No se recuperó nada para evitar pisar cambios posteriores.')
+            _lbl = {'gift_cards': 'Gift card', 'gift_card_movimientos': 'Gift card'}.get(table) or TABLE_LABELS.get(table, table)
+            raise ValueError(f'El registro {_lbl} #{rid} cambió después. No se recuperó nada para evitar pisar cambios posteriores.')
     conn.exec_driver_sql('PRAGMA defer_foreign_keys=ON')
     order = {t.name:i for i,t in enumerate(db.metadata.sorted_tables)}
     # Padres antes de hijos para recrear; bajas en orden inverso.

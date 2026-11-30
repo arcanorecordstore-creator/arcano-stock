@@ -583,14 +583,12 @@ def _giftcards_en_rango(inicio_dt, fin_dt):
             GiftCard.fecha_activacion >= inicio_dt, GiftCard.fecha_activacion < fin_dt,
             GiftCard.estado != "anulada").all())
         usadas = 0.0
-        for r in Reserva.query.filter(Reserva.giftcard_id.isnot(None),
-                                      Reserva.giftcard_descuento_uyu > 0).all():
+        for r in Reserva.query.filter(Reserva.giftcard_id.isnot(None)).all():
             if not (bool(r.pagado) or r.estado == "Pagada"):
                 continue
-            fv = [it.disc.fecha_venta for it in r.items if it.disc_id and it.disc and it.disc.fecha_venta]
-            f = min(fv) if fv else (r.fecha_actualizacion or r.fecha)
-            if f and inicio_dt <= f < fin_dt:
-                usadas += float(r.giftcard_descuento_uyu or 0)
+            monto, f = r.giftcard_en_libros()
+            if monto > 0 and f and inicio_dt <= f < fin_dt:
+                usadas += monto
         return round(vendidas, 2), round(usadas, 2)
     except Exception:
         return 0.0, 0.0

@@ -101,12 +101,13 @@ TIPOS = {
     'tracks': ('disco', 'Track'), 'disc_images': ('disco', 'Foto de disco'),
     'status_history': ('disco', 'Historial de estado'), 'cliente_favoritos': ('cliente', 'Favorito'),
     'play_events': ('disco', 'Escucha'), 'archived_records': ('sistema', 'Archivado'),
+    'gift_cards': ('caja', 'Gift card'), 'gift_card_movimientos': ('caja', 'Movimiento de gift card'),
 }
 # Filas "de apoyo": se cuentan pero no se listan (ya se ven en el cambio principal).
-SECUNDARIAS = {'status_history', 'play_events', 'cliente_favoritos', 'archived_records'}
+SECUNDARIAS = {'status_history', 'play_events', 'cliente_favoritos', 'archived_records', 'gift_card_movimientos'}
 # Orden para elegir el cambio principal de la operacion (el del titulo).
 PRIORIDAD = ['reservas', 'discs', 'clientes', 'pedidos', 'egresos', 'egresos_recurrentes',
-             'movimientos_caja', 'reserva_items', 'tracks', 'disc_images',
+             'gift_cards', 'movimientos_caja', 'reserva_items', 'tracks', 'disc_images',
              'status_history', 'cliente_favoritos', 'play_events', 'archived_records']
 
 # --- Nombres de los campos -------------------------------------------------------
@@ -136,6 +137,8 @@ CAMPOS = {
     'disc_artista_snap': 'Artista', 'disc_titulo_snap': 'Título', 'disc_precio_uyu_snap': 'Precio',
     'artista_snap': 'Artista', 'titulo_snap': 'Título', 'precio_uyu_snap': 'Precio',
     'mbox_cantidad': 'Cantidad (Mystery Box)', 'mbox_texto': 'Detalle (Mystery Box)',
+    'giftcard_id': 'Gift card', 'giftcard_descuento_uyu': 'Pagado con gift card',
+    'codigo': 'Código', 'monto_inicial': 'Monto', 'saldo': 'Saldo', 'fecha_activacion': 'Fecha de venta',
     # clientes
     'instagram': 'Instagram', 'lealtad_base': 'Base de lealtad', 'premio1_cobrado': 'Premio cobrado',
     'acepta_avisos': 'Acepta avisos', 'fecha_registro': 'Fecha de registro',
@@ -153,12 +156,13 @@ CAMPOS = {
 }
 # Campos tecnicos que no aportan nada al leer el cambio.
 OCULTOS = {'id', 'slug', 'fecha_modificacion', 'fecha_actualizacion', 'fecha_es_utc', 'password_hash',
-           'mp_preference_id', 'mp_payment_id', 'creado', 'sample_url',
+           'mp_preference_id', 'mp_payment_id', 'mp_ref', 'creado', 'sample_url',
            # Conversions API de Meta: datos tecnicos del navegador y marca de envio
            'meta_fbp', 'meta_fbc', 'cliente_ip', 'cliente_ua', 'meta_capi_enviado'}
 PLATA = {'precio_uyu', 'costo_final_uyu', 'precio_oferta', 'precio_venta_uyu', 'sena_monto_uyu',
          'total_cobrado_uyu', 'envio_costo_uyu', 'disc_precio_uyu_snap', 'precio_uyu_snap', 'monto_uyu',
-         'costo_uyu_manual', 'comision_banco_uyu', 'lealtad_base'}
+         'costo_uyu_manual', 'comision_banco_uyu', 'lealtad_base',
+         'giftcard_descuento_uyu', 'monto_inicial', 'saldo'}
 LARGOS = {'tracklist', 'descripcion_publica', 'notas', 'nota', 'mbox_texto'}
 BOOLS = {'destacado', 'en_nuevos', 'cartel_nuevo', 'cartel_ultima', 'en_fire_sale', 'mostrar_agotado', 'oculto_web',
          'es_tip', 'es_mystery_box', 'es_preorder', 'sena_cobrada', 'pagado', 'entregado',
@@ -210,6 +214,8 @@ def _nombre(tabla, fila, discos):
         extra = {'tracks': f.get('titulo') or 'track', 'disc_images': 'foto',
                  'status_history': f.get('estado') or 'estado'}.get(tabla, '')
         return f'{extra} de {disco}' if disco and extra else (disco or extra or tabla)
+    if tabla == 'gift_cards':
+        return f.get('codigo') or f'#{f.get("id")}'
     return f'#{f.get("id")}'
 
 
