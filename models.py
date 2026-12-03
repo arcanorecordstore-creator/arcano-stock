@@ -212,6 +212,15 @@ class Disc(db.Model):
     sena_monto_uyu = db.Column(db.Float, nullable=True)
     sena_fecha = db.Column(db.Date, nullable=True)
     sena_metodo = db.Column(db.String(20), nullable=True)
+    # PAGO DEL RESTO (v6.79): el cliente termino de pagar el disco pero el disco todavia no
+    # se entrega (un Encargo que falta comprar). Es plata que entra a la caja ESE dia, aparte
+    # de la sena (que queda en su fecha). Cuenta junto con la sena: al vender, la venta se
+    # cuenta neta de las dos. resto_reserva_id: la reserva que lo marco Pagada (para
+    # deshacerlo si la vuelven a Pendiente); vacio si se cargo con "Me pago este disco".
+    resto_pagado_uyu = db.Column(db.Float, nullable=True)
+    resto_fecha = db.Column(db.Date, nullable=True)
+    resto_metodo = db.Column(db.String(20), nullable=True)
+    resto_reserva_id = db.Column(db.Integer, nullable=True)
 
     # Orden manual para la tienda (drag-and-drop en el dashboard).
     # Mayor = aparece primero. Los discos nuevos reciben el mayor (arriba de todo).
@@ -338,13 +347,23 @@ class Disc(db.Model):
         Es plata real que ya entro: se descuenta del 'por cobrar' y se resta de la
         venta al concretarse (para no contar esa plata dos veces)."""
         if getattr(self, "sena_cobrada", False):
-            return round(self.sena_monto_uyu or 0, 2)
+            return round((self.sena_monto_uyu or 0) + (getattr(self, "resto_pagado_uyu", None) or 0), 2)
         return 0.0
+
+    @property
+    def pagado_completo(self) -> bool:
+        """True si el cliente ya pago el disco entero (sena + resto) y falta entregarlo."""
+        base = self.precio_mostrar or self.precio_uyu or 0
+        return bool(getattr(self, "sena_cobrada", False)) and base > 0 and self.sena_efectiva >= base - 0.5
 
     @property
     def precio_falta_uyu(self) -> float:
         """Lo que todavia falta cobrar de este disco: el precio a cobrar menos la
-        sena ya cobrada. Nunca negativo."""
+        sena ya cobrada. Nunca negativo. (Por cobrar de Contabilidad lo recalcula con el
+        precio de la reserva y la gift card, y lo deja en _falta_override.)"""
+        _ov = getattr(self, "_falta_override", None)
+        if _ov is not None:
+            return _ov
         base = self.precio_mostrar or self.precio_uyu or 0
         return round(max(0.0, base - self.sena_efectiva), 2)
 
@@ -1303,8 +1322,17 @@ class Reserva(db.Model):
         Si la reserva ya esta Pagada (o Cancelada) no debe nada."""
         if self.estado != "Pendiente":
             return 0.0
-        return round(max(0.0, self.total_uyu - self.sena_cobrada_total
-                             - (self.giftcard_descuento_uyu or 0)), 2)
+        # Por disco: su precio en la reserva menos lo que ya pago de el (sena / pago
+        # completo). Un disco que ya figura Vendido se cobro aparte: no se debe. Mas el
+        # envio, menos la gift card.
+        falta = 0.0
+        for it in self.items_efectivos:
+            d = it.disco
+            if d is not None and d.estado == "Vendido":
+                continue
+            falta += max(0.0, (it.precio_uyu_snap or 0) - (d.sena_efectiva if d is not None else 0))
+        falta += (self.envio_costo_uyu or 0)
+        return round(max(0.0, falta - (self.giftcard_descuento_uyu or 0)), 2)
 
     @property
     def cantidad_discos(self) -> int:
@@ -1707,6 +1735,7 @@ class MovimientoCaja(db.Model):
             "manual": "Manual",
             "venta": "Venta",
             "sena": "Sena",
+            "sena_resto": "Pago completo",
             "pedido": "Pedido",
             "gasto": "Gasto",
             "envio": "Envio",
@@ -2775,6 +2804,13 @@ def _migrate_schema(app):
                     conn.execute(text("ALTER TABLE discs ADD COLUMN sena_metodo VARCHAR(20)"))
                     conn.commit()
                 print("Migracion: columna sena_metodo agregada a discs")
+            for _col, _tipo in (("resto_pagado_uyu", "FLOAT"), ("resto_fecha", "DATE"),
+                                ("resto_metodo", "VARCHAR(20)"), ("resto_reserva_id", "INTEGER")):
+                if _col not in dcols:
+                    with db.engine.connect() as conn:
+                        conn.execute(text(f"ALTER TABLE discs ADD COLUMN {_col} {_tipo}"))
+                        conn.commit()
+                    print(f"Migracion: columna {_col} agregada a discs")
             # Mystery Box (v5.32): flag del producto especial
             if "es_mystery_box" not in dcols:
                 with db.engine.connect() as conn:

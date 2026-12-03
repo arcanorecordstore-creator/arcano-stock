@@ -60,7 +60,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.78"
+APP_VERSION = "6.79"
 import metrics
 import auth
 import mailer
@@ -1599,6 +1599,11 @@ def register_status_change(disc: Disc, nuevo_estado: str, nota: str | None = Non
         disc.sena_monto_uyu = None
         disc.sena_fecha = None
         disc.sena_metodo = None
+    if nuevo_estado not in ("Reservado", "Encargo", "Vendido") and getattr(disc, "resto_pagado_uyu", None):
+        disc.resto_pagado_uyu = None
+        disc.resto_fecha = None
+        disc.resto_metodo = None
+        disc.resto_reserva_id = None
 
     evento = StatusHistory(
         disc_id=disc.id,
@@ -4288,6 +4293,10 @@ def register_routes(app: Flask) -> None:
         nuevo.sena_monto_uyu = None
         nuevo.sena_fecha = None
         nuevo.sena_metodo = None
+        nuevo.resto_pagado_uyu = None
+        nuevo.resto_fecha = None
+        nuevo.resto_metodo = None
+        nuevo.resto_reserva_id = None
         nuevo.fecha_ingreso = now_uy()
         db.session.add(nuevo)
         db.session.flush()  # para tener el id del nuevo
@@ -4398,7 +4407,7 @@ def register_routes(app: Flask) -> None:
                 return jsonify({"ok": False, "error": msg}), 400
             db.session.commit()
             return jsonify({"ok": True, "campo": campo, "sena_cobrada": True,
-                            "sena_monto": round(disc.sena_monto_uyu or 0),
+                            "sena_monto": round(disc.sena_efectiva or 0),
                             "falta": round(disc.precio_falta_uyu or 0)})
 
         elif campo == "sena_resolver":
@@ -5243,7 +5252,63 @@ def register_routes(app: Flask) -> None:
         db.session.add(StatusHistory(disc_id=d.id, estado="Reservado",
                                      nota=f"Reserva #{reserva.id} - ya estaba apartado a mano"))
 
-    def _disco_es_de_reserva(d, reserva):
+    def _senas_en_juego(reserva, solo_disc_id=None):
+        """Discos de esta reserva con sena cobrada que se pierden si la cancelas, la
+        anulas o quitas ese disco: hay que decidir si la devolviste o te la quedaste."""
+        out = []
+        for it in reserva.items_efectivos:
+            d = it.disco
+            if d is None or (solo_disc_id and d.id != solo_disc_id):
+                continue
+            if not d.sena_cobrada:
+                continue
+            _e = d.sena_efectiva
+            if d.resto_reserva_id == reserva.id:
+                _e -= (d.resto_pagado_uyu or 0)   # ese pago se deshace junto con la reserva
+            if _e <= 0.5:
+                continue
+            if d.estado in ("Pre-order", "Encargo"):
+                if (d.venta_grupo and d.venta_grupo != f"r{reserva.id}") or _de_otro_cliente(d, reserva):
+                    continue
+            elif d.estado in ("Reservado", "Vendido"):
+                if not _disco_es_de_reserva(d, reserva, estricto=True):
+                    continue
+            else:
+                continue
+            out.append((d, round(_e, 2)))
+        return out
+
+    def _resolver_senas(reserva, decision, solo_disc_id=None):
+        """Aplica 'devolvi' / 'quede' a las senas en juego (sin commit). Antes deshace el
+        pago completo que hubiera puesto esta reserva. Devuelve el texto para el aviso."""
+        for it in reserva.items_efectivos:
+            if it.disco is not None and (not solo_disc_id or it.disco.id == solo_disc_id):
+                _deshacer_pago_completo(it.disco, reserva.id)
+        senas = _senas_en_juego(reserva, solo_disc_id)
+        if not senas:
+            return ""
+        tot = sum(m for _, m in senas)
+        for d, _m in senas:
+            _aplicar_sena(d, "devolver" if decision == "devolvi" else "quedar")
+        _f = "$ {:,.0f}".format(tot).replace(",", ".")
+        return (f" La se&ntilde;a ({_f}) sali&oacute; de la caja: la devolviste." if decision == "devolvi"
+                else f" La se&ntilde;a ({_f}) queda como ingreso tuyo en la caja.")
+
+    def _liberar_encargo(d, reserva):
+        """Encargo que deja de ser de este cliente: ya no queda a su nombre."""
+        if d is not None and d.estado == "Encargo" and reserva.cliente_id and d.cliente_id == reserva.cliente_id:
+            d.cliente_id = None
+
+    def _de_otro_cliente(d, reserva):
+        """True si el disco esta apartado o encargado A NOMBRE de otro cliente (no el de
+        esta reserva). Esos discos no se pueden sumar a la reserva: son de otra persona."""
+        if d is None or d.estado not in ("Reservado", "Encargo"):
+            return False
+        if not d.cliente_id:
+            return False
+        return d.cliente_id != reserva.cliente_id
+
+    def _disco_es_de_reserva(d, reserva, estricto=False):
         """True si el estado actual del disco (Vendido / Reservado) se lo puso ESTA
         reserva. Sirve para que borrar una reserva (o eliminar una venta) solo deshaga
         lo suyo: un pedido abandonado que tenia el disco NO puede des-vender una venta
@@ -5269,6 +5334,11 @@ def register_routes(app: Flask) -> None:
             h = _ultimo("Vendido")
             if h and h.nota and _patron.search(h.nota):
                 return True
+            if estricto:
+                # Para DESHACER una venta (cancelar / borrar / quitar): que sea el mismo
+                # cliente no alcanza. Un disco que le vendiste aparte (por Instagram, sin
+                # pasar por esta reserva) es una venta cobrada: no se toca.
+                return False
             return bool(reserva.cliente_id) and d.cliente_id == reserva.cliente_id
         if d.estado == "Reservado":
             h = _ultimo("Reservado")
@@ -5950,6 +6020,30 @@ def register_routes(app: Flask) -> None:
                     mov.metodo = metodo
                     actualizados += 1
 
+        # --- PAGO DEL RESTO (v6.79): el cliente termino de pagar un disco que todavia no
+        # se entrega (ej. un Encargo). Entra a la caja el dia que pago, aparte de la sena.
+        for d in Disc.query.filter(Disc.sena_cobrada.is_(True), Disc.resto_pagado_uyu > 0).all():
+            monto = round(d.resto_pagado_uyu or 0, 2)
+            fecha = d.resto_fecha or today_uy()
+            concepto = (f"Pago completo: {d.artista or ''} - {d.titulo or ''}".strip(" -") or "Pago completo")[:300]
+            metodo = d.resto_metodo or d.sena_metodo or metodo_por_disc.get(d.id)
+            _sync_auto_r = ("sena_resto", d.id)
+            vigentes.add(_sync_auto_r)
+            mov = existentes.get(_sync_auto_r)
+            if mov is None:
+                _alta(fecha=fecha, tipo="ingreso", monto_uyu=monto, concepto=concepto,
+                      metodo=metodo, categoria="Sena", origen="sena_resto", origen_id=d.id)
+            elif not mov.manual_override:
+                if (_difiere(mov.monto_uyu, monto) or mov.fecha != fecha
+                        or mov.tipo != "ingreso" or (mov.metodo or None) != (metodo or None)):
+                    mov.monto_uyu = monto
+                    mov.fecha = fecha
+                    mov.tipo = "ingreso"
+                    mov.metodo = metodo
+                    mov.categoria = "Sena"
+                    mov.concepto = concepto
+                    actualizados += 1
+
         # --- PEDIDOS (egresos): compras de discos ---
         for p in Pedido.query.all():
             key = ("pedido", p.id)
@@ -6082,6 +6176,11 @@ def register_routes(app: Flask) -> None:
                            "Gift card", "giftcard_uso", r.id)
         except Exception:
             app.logger.exception("Caja: no se pudieron sincronizar las gift cards")
+            # Si no se pudieron leer, NO borrar sus movimientos (la limpieza de abajo los
+            # tomaria por huerfanos y la caja bajaria sin aviso): se dejan como estaban.
+            for _k in list(existentes.keys()):
+                if _k[0] in ("giftcard", "giftcard_uso"):
+                    vigentes.add(_k)
 
         # --- LIMPIEZA: auto-movimientos cuyo origen ya no existe/aplica ---
         for clave, mov in existentes.items():
@@ -6130,8 +6229,22 @@ def register_routes(app: Flask) -> None:
         # aparte en "Adelantos a recuperar". Por eso el saldo de la lista = el numero grande.
         movs_dinero = [m for m in movs if not (m.adelanto_mp or "")]
 
-        total_ingresos = sum(m.monto_uyu or 0 for m in movs_dinero if m.tipo == "ingreso")
-        total_egresos = sum(m.monto_uyu or 0 for m in movs_dinero if m.tipo == "egreso")
+        # "Pagado con gift card" NO es plata que salio: compensa la parte de una venta
+        # que ya entro cuando se vendio la gift card. En "Entro" / "Salio" / ventas /
+        # por metodo se resta de lo que entro (si no, canjear $1.300 inflaba los dos
+        # lados en $1.300). El saldo da igual de las dos formas.
+        def _gcu(m):
+            return m.origen == "giftcard_uso" and m.tipo == "egreso"
+
+        def _entro(lst):
+            return (sum(m.monto_uyu or 0 for m in lst if m.tipo == "ingreso")
+                    - sum(m.monto_uyu or 0 for m in lst if _gcu(m)))
+
+        def _salio(lst):
+            return sum(m.monto_uyu or 0 for m in lst if m.tipo == "egreso" and not _gcu(m))
+
+        total_ingresos = _entro(movs_dinero)
+        total_egresos = _salio(movs_dinero)
         saldo_actual = saldo_inicial + total_ingresos - total_egresos
 
         # Capital aportado por Facundo (plata propia, no es facturacion). total_aportes
@@ -6162,6 +6275,10 @@ def register_routes(app: Flask) -> None:
                 continue
             k = m.metodo if m.metodo in ("mercadopago", "transferencia", "efectivo", "otro") else "sin"
             por_metodo[k] += (m.monto_uyu or 0)
+        for m in movs_dinero:
+            if _gcu(m):
+                k = m.metodo if m.metodo in ("mercadopago", "transferencia", "efectivo", "otro") else "sin"
+                por_metodo[k] -= (m.monto_uyu or 0)
 
         # Plata todavia retenida en Mercado Pago = ventas por MP de los ultimos 30 dias
         # MENOS lo que ya adelantaste (esas ventas ya las tenes en el banco via tu
@@ -6240,15 +6357,15 @@ def register_routes(app: Flask) -> None:
         movs_mostrados = [f["mov"] for f in filas]
         filas.reverse()
 
-        mes_entro = sum(m.monto_uyu or 0 for m in movs_mostrados if m.tipo == "ingreso")
-        mes_salio = sum(m.monto_uyu or 0 for m in movs_mostrados if m.tipo == "egreso")
+        mes_entro = _entro(movs_mostrados)
+        mes_salio = _salio(movs_mostrados)
 
         # Cantidad de movimientos por tipo (sobre lo que se muestra)
         grupos = {}
         for m in movs_mostrados:
             if m.origen == "venta":
                 key, label, orden = "venta", "Ventas", 0
-            elif m.origen == "sena":
+            elif m.origen in ("sena", "sena_resto"):
                 key, label, orden = "sena", "Senas de reserva", 0.6
             elif m.origen == "envio":
                 key, label, orden = "envio", "Envios", 0.5
@@ -6292,7 +6409,7 @@ def register_routes(app: Flask) -> None:
         def _buck_ing(m):
             if m.origen == "venta":
                 return "Ventas de discos"
-            if m.origen == "sena":
+            if m.origen in ("sena", "sena_resto"):
                 return "Senas de reserva cobradas"
             if m.origen == "envio":
                 return "Envios cobrados"
@@ -6314,7 +6431,11 @@ def register_routes(app: Flask) -> None:
             return "Retiros / ajustes que cargaste a mano"
 
         ingresos_desglose = _desglosar([m for m in movs_dinero if m.tipo == "ingreso"], _buck_ing)
-        egresos_desglose = _desglosar([m for m in movs_dinero if m.tipo == "egreso"], _buck_egr)
+        _gcu_total = sum(m.monto_uyu or 0 for m in movs_dinero if _gcu(m))
+        if _gcu_total > 0.5:
+            ingresos_desglose.append({"label": "Menos lo pagado con gift card (ya entró al venderla)",
+                                      "monto": -round(_gcu_total)})
+        egresos_desglose = _desglosar([m for m in movs_dinero if m.tipo == "egreso" and not _gcu(m)], _buck_egr)
         capital_desglose = [
             {"label": (m.concepto or "Aporte de capital"), "monto": round(m.monto_uyu or 0)}
             for m in movs_dinero if (m.tipo == "ingreso" and m.es_aporte)
@@ -8593,6 +8714,16 @@ def register_routes(app: Flask) -> None:
                 _de_otro = True
             if _de_otro:
                 conflicto.append(d)
+                continue
+            if d.estado == "Encargo":
+                # Encargo pagado: sigue en Encargo (falta comprarlo); la plata entra hoy a la
+                # caja como pago completo y la venta se cuenta cuando llegue (v6.79).
+                if not d.venta_grupo:
+                    d.venta_grupo = f"r{reserva.id}"
+                if cli_res and not d.cliente_id:
+                    d.cliente_id = cli_res.id
+                _registrar_pago_completo(d, metodo="mercadopago", reserva_id=reserva.id,
+                                         precio=(getattr(item, "precio_uyu_snap", None) or None))
                 continue
             if d.estado != "Vendido":
                 d.estado = "Vendido"
@@ -11399,6 +11530,23 @@ def register_routes(app: Flask) -> None:
                         if estado == "Pendiente" and not d.venta_grupo:
                             d.venta_grupo = grupo
                         continue
+                    if d.estado == "Encargo" and estado == "Pagada":
+                        # Encargo pagado: sigue en Encargo (falta comprarlo); lo pagado entra
+                        # hoy a la caja y la venta se cuenta cuando llegue (v6.79).
+                        if d.venta_grupo and d.venta_grupo != grupo:
+                            continue
+                        if cli and not d.cliente_id:
+                            d.cliente_id = cli.id
+                        elif d.cliente_id and cli and d.cliente_id != cli.id:
+                            continue
+                        if not d.venta_grupo:
+                            d.venta_grupo = grupo
+                        _m = (metodo or "").lower()
+                        db.session.flush()
+                        _registrar_pago_completo(
+                            d, metodo=(_m if _m in ("transferencia", "efectivo", "mercadopago", "otro") else None),
+                            reserva_id=reserva.id)
+                        continue
                     if d.estado != estado_disco and d.estado != "Vendido":
                         register_status_change(d, estado_disco,
                                                nota=f"Reserva manual #{reserva.id} -> {estado}")
@@ -11678,8 +11826,29 @@ def register_routes(app: Flask) -> None:
             elif nuevo == "Cancelada":
                 _gc_anular_compra(reserva)
                 _gc_reintegrar(reserva)
-            elif nuevo == "Pendiente" and reserva.giftcard_id and (reserva.metodo_pago or "") != "mercadopago":
-                _gc_usar(reserva)
+            elif nuevo == "Pendiente":
+                # Compra de gift card que vuelve a Pendiente (se marco Pagada por error): si
+                # no se uso, vuelve a pendiente y deja de contar como venta.
+                for it in reserva.items_efectivos:
+                    if not getattr(it, "giftcard_id", None):
+                        continue
+                    gc = GiftCard.query.get(it.giftcard_id)
+                    if gc is None or gc.estado != "activa":
+                        continue
+                    if (gc.usado_uyu or 0) > 0:
+                        if request.path.startswith("/admin/"):
+                            flash(f"La gift card {gc.codigo} ya se us&oacute; en parte: sigue activa. "
+                                  "Revisala en Gift cards.", "warning")
+                        continue
+                    db.session.add(GiftCardMovimiento(gift_card_id=gc.id, tipo="ajuste", monto=-(gc.saldo or 0),
+                                                      reserva_id=reserva.id, fecha=now_uy(),
+                                                      nota="Compra vuelta a Pendiente"))
+                    gc.estado = "pendiente"
+                    gc.saldo = 0.0
+                    gc.fecha_activacion = None
+                    db.session.commit()
+                if reserva.giftcard_id and (reserva.metodo_pago or "") != "mercadopago":
+                    _gc_usar(reserva)
         except Exception:
             db.session.rollback()
             app.logger.exception("Gift card: no se pudo aplicar el cambio de estado")
@@ -11717,16 +11886,42 @@ def register_routes(app: Flask) -> None:
                 # poder mandarle la confirmacion de compra).
                 if cli_res and not reserva.email and cli_res.email:
                     reserva.email = cli_res.email
+            _ya_vendidos = []
+            _encargos_pagados = []
             for item in reserva.items_efectivos:
                 disco = item.disco
                 if not disco:
+                    continue
+                # Sale de Pagada: el "pago completo" que habia puesto esta reserva en sus
+                # encargos se deshace (no entro esa plata).
+                if nuevo != "Pagada":
+                    _deshacer_pago_completo(disco, reserva.id)
+                # Encargo pagado (decision de Facundo, v6.79): el disco todavia no se compro,
+                # asi que SIGUE en Encargo. Lo que faltaba pagar entra a la caja hoy y la
+                # venta se cuenta cuando llegue y lo marque Vendido.
+                if disco.estado == "Encargo" and estado_disco == "Vendido":
+                    if ((disco.venta_grupo and disco.venta_grupo != f"r{reserva.id}")
+                            or _de_otro_cliente(disco, reserva)):
+                        continue   # es de otra persona / otro pedido
+                    if not disco.venta_grupo:
+                        disco.venta_grupo = f"r{reserva.id}"
+                    if not disco.cliente_id:
+                        disco.cliente_id = (cli_res.id if cli_res else reserva.cliente_id)
+                    _encargos_pagados.append((disco, item))
                     continue
                 # No tocar un disco que vendio o aparto OTRA reserva/venta: bajarlo
                 # de Vendido borraria esa venta en silencio, y liberar un Reservado
                 # ajeno dejaria a la venta un disco apartado para otra persona.
                 if (disco.estado in ("Vendido", "Reservado")
                         and disco.estado != estado_disco
-                        and not _disco_es_de_reserva(disco, reserva)):
+                        and not _disco_es_de_reserva(disco, reserva, estricto=True)):
+                    if disco.estado == "Vendido":
+                        _ya_vendidos.append(disco)
+                    continue
+                # Ya vendido APARTE (no por esta reserva): no se lo "adueña" esta reserva al
+                # marcarla Pagada; si no, cancelarla despues deshacia esa venta cobrada.
+                if (estado_disco == "Vendido" and disco.estado == "Vendido"
+                        and not _disco_es_de_reserva(disco, reserva, estricto=True)):
                     continue
                 # Pre-order / Encargo: sigue en su estado hasta que se pague
                 # (no entra a la contabilidad como stock ni como por cobrar).
@@ -11770,7 +11965,32 @@ def register_routes(app: Flask) -> None:
                         disco.venta_grupo = f"r{reserva.id}"
                     if cli_res and not disco.cliente_id:
                         disco.cliente_id = cli_res.id
+            if _encargos_pagados:
+                # Con gift card: si cubre mas que los discos entregados + envio, ese
+                # excedente ya pago parte de los encargos (no se cuenta dos veces).
+                _ids_enc = {d.id for d, _ in _encargos_pagados}
+                _entregado = sum((it.precio_uyu_snap or 0) for it in reserva.items_efectivos
+                                 if it.disc_id not in _ids_enc) + (reserva.envio_costo_uyu or 0)
+                _exceso = max(0.0, (reserva.giftcard_descuento_uyu or 0) - _entregado)
+                _met = (reserva.metodo_pago or "").lower()
+                _met = _met if _met in ("transferencia", "efectivo", "mercadopago", "otro") else None
+                _total_enc = 0.0
+                for d, it in _encargos_pagados:
+                    precio = (it.precio_uyu_snap or 0) or _precio_del_disco(d)
+                    falta = max(0.0, precio - d.sena_efectiva)
+                    quita = min(_exceso, falta)
+                    _exceso -= quita
+                    _total_enc += _registrar_pago_completo(d, metodo=_met, reserva_id=reserva.id,
+                                                           precio=precio, tope=falta - quita)
+                if request.path.startswith("/admin/"):
+                    flash(f"{len(_encargos_pagados)} encargo(s) siguen en Encargo, ya pagados"
+                          + (f" (entran hoy a la caja $ {_total_enc:,.0f})".replace(",", ".") if _total_enc > 0 else "")
+                          + ". La venta se cuenta cuando llegue y lo marques Vendido.", "info")
             db.session.commit()
+            if _ya_vendidos and nuevo != "Pagada" and request.path.startswith("/admin/"):
+                flash("Sigue Vendido (ya lo hab&iacute;as cobrado aparte): " + ", ".join(
+                    f"{d.artista} - {d.titulo}" for d in _ya_vendidos[:4])
+                    + ". Si lo devolviste, us&aacute; &laquo;Eliminar venta&raquo; en Ventas.", "warning")
         # Gift cards: activar las compradas (Pagada) / anular o reintegrar (Cancelada)
         _gc_post_estado(reserva, nuevo)
 
@@ -11864,9 +12084,24 @@ def register_routes(app: Flask) -> None:
             accion = request.form.get("accion")
             if accion == "estado":
                 nuevo = (request.form.get("nuevo_estado") or "").strip()
+                _dec = (request.form.get("sena_destino") or "").strip()
                 if nuevo not in ESTADOS_RESERVA:
                     flash(f"Estado invalido: {nuevo}", "error")
+                elif (nuevo == "Cancelada" and _dec not in ("devolvi", "quede")
+                        and _senas_en_juego(reserva)):
+                    flash("Esta reserva tiene se&ntilde;a cobrada: antes de cancelarla, eleg&iacute; si la "
+                          "devolviste o te la quedaste.", "error")
                 else:
+                    _txt_sena = ""
+                    if nuevo == "Cancelada":
+                        _txt_sena = _resolver_senas(reserva, _dec)
+                        for _it in reserva.items_efectivos:
+                            if _it.disco is not None and (not _it.disco.venta_grupo
+                                                          or _it.disco.venta_grupo == f"r{reserva.id}"):
+                                _liberar_encargo(_it.disco, reserva)
+                        db.session.commit()
+                        if _txt_sena:
+                            flash(_txt_sena.strip(), "info")
                     _reserva_aplicar_estado(reserva, nuevo)
                     # Al marcar PAGADA una compra por Mercado Pago o transferencia, avisarle
                     # al cliente que su compra quedo confirmada. (MP tambien lo manda solo al
@@ -12055,7 +12290,8 @@ def register_routes(app: Flask) -> None:
                         and ((d.estado == "Disponible" and (d.stock or 0) > 0)
                              or (d.estado in ("Pre-order", "Encargo") and not d.venta_grupo)
                              # Reservado a mano (sin otra reserva): se suma tal cual
-                             or (d.estado == "Reservado" and d.id not in _otras))]
+                             or (d.estado == "Reservado" and d.id not in _otras))
+                        and not _de_otro_cliente(d, reserva)]
                 if not cand:
                     flash("Eleg&iacute; al menos un disco disponible para agregar.", "warning")
                     return redirect(url_for("admin_reserva_detail", reserva_id=reserva.id))
@@ -12094,8 +12330,13 @@ def register_routes(app: Flask) -> None:
                     _item_id = 0
                 item = ReservaItem.query.filter_by(id=_item_id, reserva_id=reserva.id).first()
                 _n_items = ReservaItem.query.filter_by(reserva_id=reserva.id).count()
+                _dec = (request.form.get("sena_destino") or "").strip()
                 if item is None or getattr(item, "es_mystery_box", False):
                     flash("Ese disco no se puede quitar.", "error")
+                elif (item.disc_id and _dec not in ("devolvi", "quede")
+                        and _senas_en_juego(reserva, item.disc_id)):
+                    flash("Ese disco tiene se&ntilde;a cobrada: eleg&iacute; si la devolviste o te la "
+                          "quedaste antes de quitarlo.", "error")
                 elif _n_items < 2:
                     flash("Es el &uacute;nico disco de la reserva: si ya no lo quiere, "
                           "cancel&aacute; o elimin&aacute; la reserva.", "warning")
@@ -12104,17 +12345,19 @@ def register_routes(app: Flask) -> None:
                     _nom = f"{item.artista_snap or ''} - {item.titulo_snap or ''}"
                     _liberado, _aviso = False, ""
                     if d is not None:
+                        _aviso += _resolver_senas(reserva, _dec, d.id)
+                    if d is not None:
                         if d.estado in ("Pre-order", "Encargo"):
+                            if d.venta_grupo == f"r{reserva.id}" or not d.venta_grupo:
+                                _liberar_encargo(d, reserva)
                             if d.venta_grupo == f"r{reserva.id}":
                                 d.venta_grupo = None
                             _liberado = True
-                        elif d.estado in ("Reservado", "Vendido") and _disco_es_de_reserva(d, reserva):
+                        elif d.estado in ("Reservado", "Vendido") and _disco_es_de_reserva(d, reserva, estricto=True):
                             _desvender_disco(d, nota=f"Quitado de la reserva #{reserva.id}")
                             _liberado = True
                         elif d.estado in ("Reservado", "Vendido"):
                             _aviso = (f" El disco sigue {d.estado}: lo tiene otra reserva o venta.")
-                        if getattr(d, "sena_cobrada", False):
-                            _aviso += " Ojo: ten&iacute;a una se&ntilde;a cobrada, fijate en su ficha si la devolviste."
                     # Reservas viejas de un solo disco guardan el disco tambien en la reserva
                     if reserva.disc_id and item.disc_id and reserva.disc_id == item.disc_id:
                         _otro = (ReservaItem.query.filter(ReservaItem.reserva_id == reserva.id,
@@ -12219,6 +12462,16 @@ def register_routes(app: Flask) -> None:
                 # despues se vendio por otra via (Instagram, otra reserva) o lo apartaste
                 # para otra persona, no se toca: antes borrar un pedido abandonado borraba
                 # esa venta real de caja, contabilidad y lealtad.
+                _dec = (request.form.get("sena_destino") or "").strip()
+                if _dec not in ("devolvi", "quede") and _senas_en_juego(reserva):
+                    flash("Esta reserva tiene se&ntilde;a cobrada: antes de anularla, eleg&iacute; si la "
+                          "devolviste o te la quedaste.", "error")
+                    return redirect(url_for("admin_reserva_detail", reserva_id=reserva.id))
+                _txt_sena = _resolver_senas(reserva, _dec)
+                for _it in reserva.items_efectivos:
+                    if _it.disco is not None and (not _it.disco.venta_grupo
+                                                  or _it.disco.venta_grupo == f"r{reserva.id}"):
+                        _liberar_encargo(_it.disco, reserva)
                 _gc_post_estado(reserva, "Cancelada")
                 revertidos, intactos = [], []
                 for item in reserva.items_efectivos:
@@ -12230,14 +12483,14 @@ def register_routes(app: Flask) -> None:
                         continue
                     if not disco or disco.estado not in ("Reservado", "Vendido"):
                         continue
-                    if _disco_es_de_reserva(disco, reserva):
+                    if _disco_es_de_reserva(disco, reserva, estricto=True):
                         _desvender_disco(disco, nota=f"Reserva #{reserva.id} eliminada")
                         revertidos.append(disco)
                     else:
                         intactos.append(disco)
                 db.session.delete(reserva)
                 db.session.commit()
-                msg = "Reserva eliminada."
+                msg = "Reserva eliminada." + _txt_sena
                 if revertidos:
                     msg += f" {len(revertidos)} disco(s) volvieron a Disponible."
                 if intactos:
@@ -12289,7 +12542,8 @@ def register_routes(app: Flask) -> None:
                                     | (Disc.estado == "Reservado"))
                             .filter((Disc.es_mystery_box.is_(None)) | (Disc.es_mystery_box == False))  # noqa: E712
                             .order_by(Disc.artista.asc(), Disc.titulo.asc()).all())
-                if d.id not in _ya and not (d.estado == "Reservado" and d.id in _otras)]
+                if d.id not in _ya and not (d.estado == "Reservado" and d.id in _otras)
+                and not _de_otro_cliente(d, reserva)]
             # Los Reservados y Encargos primero: suelen ser los que buscas para esta reserva
             discos_agregables.sort(key=lambda d: d.estado not in ("Reservado", "Encargo"))
         discos_asignables = []
@@ -12323,6 +12577,7 @@ def register_routes(app: Flask) -> None:
             estados=ESTADOS_RESERVA,
             conflictos=conflictos,
             destinos_separar=destinos_separar,
+            senas_juego={d.id: m for d, m in _senas_en_juego(reserva)},
             tc=Setting.get_tc(),
             texto_mail_default=mailer.texto_estado_default(reserva.estado),
             mail_subject=mail_subject,
@@ -13908,17 +14163,83 @@ def register_routes(app: Flask) -> None:
             return redirect(destino)
         return redirect(url_for(default_endpoint, **kw))
 
+    def _precio_del_disco(disc):
+        """Precio que paga el cliente por este disco: el de su reserva abierta (lo que se
+        le cobro al reservarlo, aunque despues cambie el precio o venza la oferta) o, si
+        no esta en ninguna, el precio actual."""
+        from models import ReservaItem as _RI, Reserva as _R
+        it = (_RI.query.join(_R, _R.id == _RI.reserva_id)
+              .filter(_RI.disc_id == disc.id, _R.estado.in_(["Pendiente", "Pagada"]))
+              .order_by(_R.id.desc()).first())
+        if it is not None and (it.precio_uyu_snap or 0) > 0:
+            return round(it.precio_uyu_snap, 2)
+        return round(disc.precio_mostrar or disc.precio_uyu or 0, 2)
+
+    def _registrar_pago_completo(disc, metodo=None, reserva_id=None, precio=None, tope=None):
+        """El cliente termino de pagar este disco (que todavia no se entrega). Lo que
+        faltaba entra a la caja HOY como "pago completo", aparte de la sena (que queda en
+        su fecha). Devuelve el monto registrado. tope: maximo a registrar (gift card)."""
+        precio = _precio_del_disco(disc) if precio is None else precio
+        if not precio or precio <= 0:
+            return 0.0
+        falta = round(precio - disc.sena_efectiva, 2)
+        if tope is not None:
+            falta = min(falta, round(tope, 2))
+        if falta <= 0.5:
+            return 0.0
+        if not disc.sena_cobrada:
+            disc.sena_cobrada = True
+            disc.sena_monto_uyu = None
+            disc.sena_fecha = None
+            disc.sena_metodo = None
+        disc.resto_pagado_uyu = round((disc.resto_pagado_uyu or 0) + falta, 2)
+        disc.resto_fecha = today_uy()
+        disc.resto_metodo = metodo or disc.resto_metodo
+        disc.resto_reserva_id = reserva_id
+        return falta
+
+    def _deshacer_pago_completo(disc, reserva_id):
+        """La reserva que marco Pagada vuelve atras: se saca el pago del resto que puso."""
+        if not reserva_id or disc.resto_reserva_id != reserva_id or not disc.resto_pagado_uyu:
+            return
+        disc.resto_pagado_uyu = None
+        disc.resto_fecha = None
+        disc.resto_metodo = None
+        disc.resto_reserva_id = None
+        if not (disc.sena_monto_uyu or 0) > 0:
+            disc.sena_cobrada = False
+
+    def _limpiar_sena(disc):
+        disc.sena_cobrada = False
+        disc.sena_monto_uyu = None
+        disc.sena_fecha = None
+        disc.sena_metodo = None
+        disc.resto_pagado_uyu = None
+        disc.resto_fecha = None
+        disc.resto_metodo = None
+        disc.resto_reserva_id = None
+
     def _aplicar_sena(disc, accion, monto=None, metodo=None):
         """Aplica una accion de sena a un disco, SIN commit. Devuelve (ok, msg).
         La comparten la ruta de sena (form) y el quick-update del dashboard (AJAX).
-        Acciones: cobrar/editar (marca/actualiza la sena cobrada), devolver (se la
-        devolviste: sale de la caja), quedar (te la quedaste: ingreso retenido)."""
+        Acciones: cobrar/editar (marca/actualiza la sena cobrada), completo (me pago el
+        disco entero), devolver (se la devolviste: sale de la caja), quedar (te la
+        quedaste: ingreso retenido)."""
         from models import MovimientoCaja
         if accion in ("cobrar", "editar"):
             if not monto or monto <= 0:
                 return False, "Pone un monto de sena valido (mayor a 0)."
+            precio = _precio_del_disco(disc)
+            if precio > 0 and monto > precio + 0.5:
+                _p = f"$ {round(precio):,.0f}".replace(",", ".")
+                return False, f"La sena no puede ser mayor al precio del disco ({_p}). Revisa el monto."
             disc.sena_cobrada = True
             disc.sena_monto_uyu = round(monto, 2)
+            # Editar la sena pisa el total cobrado: si habia un "pago completo" aparte, se borra.
+            disc.resto_pagado_uyu = None
+            disc.resto_fecha = None
+            disc.resto_metodo = None
+            disc.resto_reserva_id = None
             if not disc.sena_fecha:
                 disc.sena_fecha = today_uy()
             if metodo:
@@ -13926,24 +14247,34 @@ def register_routes(app: Flask) -> None:
             _f = f"$ {round(monto):,.0f}".replace(",", ".")
             return True, (f"Sena de {_f} marcada como cobrada." if accion == "cobrar"
                           else f"Sena de {_f} actualizada.")
-        old = MovimientoCaja.query.filter_by(origen="sena", origen_id=disc.id).first()
+        if accion == "completo":
+            if disc.estado not in ("Reservado", "Encargo"):
+                return False, "Solo se puede marcar pagado un disco Reservado o en Encargo."
+            x = _registrar_pago_completo(disc, metodo=metodo)
+            if x <= 0:
+                return False, "Ese disco ya estaba pagado entero (o no tiene precio)."
+            _f = f"$ {round(x):,.0f}".replace(",", ".")
+            return True, (f"Listo: te pag&oacute; los {_f} que faltaban. Entran hoy a la caja; la venta se "
+                          "cuenta cuando lo marques Vendido.")
+        olds = MovimientoCaja.query.filter(MovimientoCaja.origen.in_(["sena", "sena_resto"]),
+                                           MovimientoCaja.origen_id == disc.id).all()
         if accion == "quedar":
-            m = round(disc.sena_monto_uyu or 0, 2)
+            m = round(disc.sena_efectiva or 0, 2)
             if m > 0:
                 db.session.add(MovimientoCaja(
                     fecha=today_uy(), tipo="ingreso", monto_uyu=m,
                     concepto=(f"Sena retenida: {disc.artista or ''} - {disc.titulo or ''}".strip(" -"))[:300],
-                    metodo=disc.sena_metodo, categoria="Sena retenida",
+                    metodo=disc.sena_metodo or disc.resto_metodo, categoria="Sena retenida",
                     origen="manual", origen_categoria="Sena retenida", manual_override=True,
                 ))
-            if old:
-                db.session.delete(old)
-            disc.sena_cobrada = False
+            for o in olds:
+                db.session.delete(o)
+            _limpiar_sena(disc)
             return True, "Sena retenida: queda como ingreso a favor tuyo en la caja."
         if accion == "devolver":
-            if old:
-                db.session.delete(old)
-            disc.sena_cobrada = False
+            for o in olds:
+                db.session.delete(o)
+            _limpiar_sena(disc)
             return True, "Sena devuelta al cliente: se saco de la caja."
         return False, "Accion de sena no reconocida."
 
@@ -14005,10 +14336,16 @@ def register_routes(app: Flask) -> None:
                 db.session.rollback()
                 flash("Ese disco ya está vendido: no se puede reservar ni encargar.", "error")
                 return redirect(url_for("admin_cliente_detail", cliente_id=cli.id))
+            sena = _parse_monto_caja(request.form.get("sena_monto"))
+            _precio = round(disc.precio_mostrar or disc.precio_uyu or 0, 2)
+            if sena and _precio > 0 and sena > _precio + 0.5:
+                db.session.rollback()
+                flash(f"La se&ntilde;a no puede ser mayor al precio del disco ($ {_precio:,.0f}). "
+                      "Revis&aacute; el monto.".replace(",", "."), "error")
+                return redirect(url_for("admin_cliente_detail", cliente_id=cli.id))
             if disc.estado != nuevo:
                 _que = "Encargo" if tipo == "encargo" else "Reserva"
                 register_status_change(disc, nuevo, nota=f"{_que} cargado desde ficha de {cli.nombre}")
-            sena = _parse_monto_caja(request.form.get("sena_monto"))
             if sena and sena > 0:
                 disc.sena_cobrada = True
                 disc.sena_monto_uyu = round(sena, 2)

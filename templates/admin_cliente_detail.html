@@ -176,8 +176,13 @@
                 </div>
                 {% if d.sena_cobrada %}
                 <div class="cli-sena-estado">
+                    {% if d.pagado_completo %}
+                    <span class="cli-sena-tag">&#10003; Pagado entero: {{ money(d.sena_efectiva) }}</span>
+                    <span class="cli-sena-falta">{% if d.estado == 'Encargo' %}Falta comprarlo{% else %}Falta entregarlo{% endif %}</span>
+                    {% else %}
                     <span class="cli-sena-tag">&#10003; Se&ntilde;a cobrada: {{ money(d.sena_efectiva) }}{% if d.sena_metodo %} &middot; {{ d.sena_metodo }}{% endif %}</span>
                     <span class="cli-sena-falta">Falta cobrar: <strong>{{ money(d.precio_falta_uyu) }}</strong></span>
+                    {% endif %}
                 </div>
                 <div class="cli-sena-acc">
                     <form method="post" action="{{ url_for('admin_disc_sena', disc_id=d.id) }}" onsubmit="return confirm('¿Le devolviste la seña al cliente? Se saca de la caja.');">
@@ -192,6 +197,22 @@
                         <input type="hidden" name="next" value="{{ request.path }}">
                         <button type="submit" class="btn btn-ghost btn-sm">Me la qued&eacute;</button>
                     </form>
+                    {% if not d.pagado_completo %}
+                    <form method="post" action="{{ url_for('admin_disc_sena', disc_id=d.id) }}" class="cli-sena-cobrar" style="margin-top:0"
+                          onsubmit="return confirm('¿Te pagó este disco entero? Lo que falta entra hoy a la caja.');">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="accion" value="completo">
+                        <input type="hidden" name="next" value="{{ request.path }}">
+                        <select name="metodo" required>
+                            <option value="">&mdash; c&oacute;mo pag&oacute;</option>
+                            <option value="efectivo">Efectivo</option>
+                            <option value="transferencia">Transferencia</option>
+                            <option value="mercadopago">Mercado Pago</option>
+                            <option value="otro">Otro</option>
+                        </select>
+                        <button type="submit" class="btn btn-ghost btn-sm">Me pag&oacute; el resto</button>
+                    </form>
+                    {% endif %}
                 </div>
                 {% else %}
                 <form method="post" action="{{ url_for('admin_disc_sena', disc_id=d.id) }}" class="cli-sena-cobrar">

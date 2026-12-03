@@ -126,6 +126,8 @@ CAMPOS = {
     'pedido_id': 'Pedido', 'cliente_id': 'Cliente', 'canal_venta': 'Canal de venta',
     'metodo_pago_venta': 'Método de pago', 'venta_grupo': 'Grupo de venta', 'sena_cobrada': 'Seña cobrada',
     'sena_monto_uyu': 'Monto de la seña', 'sena_fecha': 'Fecha de la seña', 'sena_metodo': 'Método de la seña',
+    'resto_pagado_uyu': 'Pago del resto', 'resto_fecha': 'Fecha del pago del resto', 'resto_metodo': 'Método del pago del resto',
+    'resto_reserva_id': 'Reserva del pago del resto',
     'orden': 'Orden en la tienda', 'fecha_ingreso': 'Fecha de ingreso', 'fecha_reserva': 'Fecha de reserva',
     'fecha_venta': 'Fecha de venta',
     # reservas
@@ -159,7 +161,7 @@ OCULTOS = {'id', 'slug', 'fecha_modificacion', 'fecha_actualizacion', 'fecha_es_
            'mp_preference_id', 'mp_payment_id', 'mp_ref', 'creado', 'sample_url',
            # Conversions API de Meta: datos tecnicos del navegador y marca de envio
            'meta_fbp', 'meta_fbc', 'cliente_ip', 'cliente_ua', 'meta_capi_enviado'}
-PLATA = {'precio_uyu', 'costo_final_uyu', 'precio_oferta', 'precio_venta_uyu', 'sena_monto_uyu',
+PLATA = {'precio_uyu', 'costo_final_uyu', 'precio_oferta', 'precio_venta_uyu', 'sena_monto_uyu', 'resto_pagado_uyu',
          'total_cobrado_uyu', 'envio_costo_uyu', 'disc_precio_uyu_snap', 'precio_uyu_snap', 'monto_uyu',
          'costo_uyu_manual', 'comision_banco_uyu', 'lealtad_base',
          'giftcard_descuento_uyu', 'monto_inicial', 'saldo'}

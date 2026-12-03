@@ -161,6 +161,15 @@
             <form method="post" action="{{ url_for('admin_reserva_detail', reserva_id=reserva.id) }}">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="accion" value="estado">
+                {% set _sj = senas_juego.values()|sum %}
+                {% if _sj > 0 and reserva.estado != 'Cancelada' %}
+                <p class="sena-destino-ayuda">Si la cancel&aacute;s, eleg&iacute; antes qu&eacute; pas&oacute; con la se&ntilde;a:</p>
+                <select name="sena_destino" class="sena-destino" title="Qué pasó con la seña">
+                    <option value="">La seña de $ {{ '{:,.0f}'.format(_sj).replace(',', '.') }}: ¿qué hiciste?</option>
+                    <option value="devolvi">La devolví (sale de la caja)</option>
+                    <option value="quede">Me la quedé (queda en la caja)</option>
+                </select>
+                {% endif %}
                 <div class="detail-status-buttons">
                     {% for e in estados if e != reserva.estado %}
                     <button type="submit" name="nuevo_estado" value="{{ e }}" class="action-btn">{{ e }}</button>
@@ -212,6 +221,13 @@ Montevideo, Uruguay</div>
                   data-confirm="¿Anular reserva #{{ reserva.id }}? Podés recuperarla desde Historial.">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="accion" value="delete">
+                {% if _sj > 0 %}
+                <select name="sena_destino" class="sena-destino" required title="Qué pasó con la seña">
+                    <option value="">La seña de $ {{ '{:,.0f}'.format(_sj).replace(',', '.') }}: ¿qué hiciste?</option>
+                    <option value="devolvi">La devolví (sale de la caja)</option>
+                    <option value="quede">Me la quedé (queda en la caja)</option>
+                </select>
+                {% endif %}
                 <button type="submit" class="action-btn danger" style="width: 100%;">Anular reserva</button>
             </form>
         </div>
@@ -276,7 +292,11 @@ Montevideo, Uruguay</div>
                 <div class="reserva-item-body">
                     <div class="reserva-item-title">{{ item.artista_snap }} &mdash; {{ item.titulo_snap }}</div>
                     {% if d and d.estado == 'Encargo' %}
-                    <div class="reserva-item-encargo"><span class="badge badge-encargo">Encargo</span> Todav&iacute;a no lo compraste y el cliente no lo pag&oacute;. No cuenta en la contabilidad hasta que lo asignes a un pedido o marques la reserva Pagada.</div>
+                    {% if d.pagado_completo %}
+                    <div class="reserva-item-encargo"><span class="badge badge-encargo">Encargo</span> <strong>Pagado &middot; falta comprarlo.</strong> La plata ya est&aacute; en la caja; la venta se cuenta cuando llegue y lo marques Vendido.</div>
+                    {% else %}
+                    <div class="reserva-item-encargo"><span class="badge badge-encargo">Encargo</span> Todav&iacute;a no lo compraste y el cliente no lo pag&oacute; entero. La venta se cuenta cuando llegue y lo marques Vendido.</div>
+                    {% endif %}
                     {% endif %}
                     <div class="reserva-item-meta">
                         {% if item.precio_uyu_snap %}$ {{ '{:,.0f}'.format(item.precio_uyu_snap).replace(',', '.') }}{% endif %}
@@ -290,7 +310,7 @@ Montevideo, Uruguay</div>
                     {% if d %}
                         {% if d.sena_cobrada %}
                         <div class="disc-sena">
-                            <span class="disc-sena-tag">&#10003; Se&ntilde;a $ {{ '{:,.0f}'.format(d.sena_efectiva).replace(',', '.') }} cobrada &middot; {% if reserva.estado == 'Pagada' or d.estado == 'Vendido' %}resto pagado{% else %}falta $ {{ '{:,.0f}'.format(d.precio_falta_uyu).replace(',', '.') }}{% endif %}</span>
+                            <span class="disc-sena-tag">&#10003; {% if d.pagado_completo and d.estado != 'Vendido' %}Pagado entero $ {{ '{:,.0f}'.format(d.sena_efectiva).replace(',', '.') }}{% else %}Se&ntilde;a $ {{ '{:,.0f}'.format(d.sena_efectiva).replace(',', '.') }} cobrada &middot; {% if reserva.estado == 'Pagada' or d.estado == 'Vendido' %}resto pagado{% else %}falta $ {{ '{:,.0f}'.format([0, (item.precio_uyu_snap or d.precio_mostrar or 0) - d.sena_efectiva]|max).replace(',', '.') }}{% endif %}{% endif %}</span>
                             <form method="post" action="{{ url_for('admin_disc_sena', disc_id=d.id) }}" onsubmit="return confirm('¿Le devolviste la seña al cliente? Se saca de la caja.');">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                                 <input type="hidden" name="accion" value="devolver"><input type="hidden" name="next" value="{{ request.path }}">
@@ -318,6 +338,21 @@ Montevideo, Uruguay</div>
                         </form>
                         {% endif %}
                     {% endif %}
+                    {% if d and d.estado in ('Reservado', 'Encargo') and reserva.estado == 'Pendiente' and not d.pagado_completo %}
+                    <form method="post" action="{{ url_for('admin_disc_sena', disc_id=d.id) }}" class="disc-sena disc-pago-completo"
+                          onsubmit="return confirm('¿Te pagó este disco entero? Lo que falta entra hoy a la caja. El disco sigue como está hasta que lo entregues.');">
+                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="accion" value="completo"><input type="hidden" name="next" value="{{ request.path }}">
+                        <select name="metodo" required>
+                            <option value="">c&oacute;mo pag&oacute;</option>
+                            <option value="efectivo">Efectivo</option>
+                            <option value="transferencia">Transferencia</option>
+                            <option value="mercadopago">Mercado Pago</option>
+                            <option value="otro">Otro</option>
+                        </select>
+                        <button type="submit" class="btn btn-ghost btn-xs">Me pag&oacute; este disco</button>
+                    </form>
+                    {% endif %}
                     {# Separar este disco a otra reserva (ej: uno ya llego y el otro sigue encargado) #}
                     {% if item.id and item.disc_id and reserva.estado != 'Cancelada' and (reserva.items|selectattr('disc_id')|list|length) >= 2 %}
                     <form method="post" class="reserva-separar"
@@ -342,6 +377,13 @@ Montevideo, Uruguay</div>
                         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="accion" value="quitar_item">
                         <input type="hidden" name="item_id" value="{{ item.id }}">
+                        {% if d and senas_juego.get(d.id) %}
+                        <select name="sena_destino" class="sena-destino" required title="Qué pasó con la seña">
+                    <option value="">La seña de $ {{ '{:,.0f}'.format(senas_juego.get(d.id)).replace(',', '.') }}: ¿qué hiciste?</option>
+                    <option value="devolvi">La devolví (sale de la caja)</option>
+                    <option value="quede">Me la quedé (queda en la caja)</option>
+                </select>
+                        {% endif %}
                         <button type="submit" class="btn btn-ghost btn-xs reserva-quitar-btn">Quitar de la reserva</button>
                     </form>
                     {% endif %}
@@ -438,7 +480,7 @@ Montevideo, Uruguay</div>
             <h2 class="detail-card-title">Flujo</h2>
             <p style="color: var(--text-3); font-size: 13px; line-height: 1.6;">
                 <strong>Pendiente</strong>: todavia no pago. El disco queda <strong>apartado</strong> (Reservado), nadie mas lo compra.<br><br>
-                <strong>Pagada</strong>: ya pago (por Mercado Pago o transferencia). Marca al disco como <strong>Vendido</strong> y la venta entra a la caja/contabilidad.<br><br>
+                <strong>Pagada</strong>: ya pago (por Mercado Pago o transferencia). Marca al disco como <strong>Vendido</strong> y la venta entra a la caja/contabilidad. Los <strong>Encargos</strong> siguen en Encargo, ya pagados: la plata entra a la caja ese d&iacute;a y la venta se cuenta cuando llegue y lo marques Vendido.<br><br>
                 <strong>Cancelada</strong>: por la razon que sea (no contesto, se arrepintio). El disco vuelve a Disponible automaticamente.<br><br>
                 La <strong>entrega</strong> (env&iacute;o / pick up y el bot&oacute;n "Entregado") va aparte: es solo seguimiento y no toca la plata.
             </p>
@@ -523,6 +565,10 @@ document.querySelectorAll('.ra-form').forEach(function (form) {
 .wa-acciones{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
 .wa-abrir[aria-disabled="true"]{opacity:.45;pointer-events:none;}
 .wa-ok{font-size:12px;color:var(--text-3);}
+.sena-destino,.disc-sena select,.disc-sena input[type=number]{font:inherit;font-size:12px;padding:4px 8px;border-radius:8px;border:1px solid var(--border-2);background:var(--bg-1);color:var(--text-1);max-width:100%;}
+.sena-destino{width:100%;margin:0 0 8px;}
+.sena-destino-ayuda{font-size:12px;color:var(--text-4);margin:0 0 4px;}
+.reserva-quitar .sena-destino{width:auto;max-width:100%;margin:0 6px 0 0;}
 </style>
 <script>
 (function () {

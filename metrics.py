@@ -634,7 +634,33 @@ def _resumen_rango(inicio, fin):
 def dinero_por_cobrar() -> dict:
     """Discos reservados: lo que todavia FALTA cobrar (el precio menos la sena que el
     cliente ya pago por adelantado). Si no hubo sena, es el precio completo."""
+    from models import Reserva, ReservaItem
     reservados = Disc.query.filter(Disc.estado == "Reservado").all()
+    # Lo que de verdad debe el cliente (v6.79): el precio de SU reserva (no el de hoy:
+    # si despues subio el precio o vencio la oferta, el cliente paga lo que reservo),
+    # menos la sena y menos lo que ya pago con gift card en esa reserva.
+    ids = [d.id for d in reservados]
+    snap, reserva_de = {}, {}
+    if ids:
+        filas = (db.session.query(ReservaItem, Reserva)
+                 .join(Reserva, Reserva.id == ReservaItem.reserva_id)
+                 .filter(ReservaItem.disc_id.in_(ids), Reserva.estado == "Pendiente")
+                 .order_by(Reserva.id.desc()).all())
+        for it, r in filas:
+            if it.disc_id not in snap:
+                snap[it.disc_id] = it.precio_uyu_snap
+                reserva_de[it.disc_id] = r
+    gc_resto = {}
+    for d in reservados:
+        base = snap.get(d.id) or (d.precio_mostrar or d.precio_uyu or 0)
+        falta = max(0.0, base - d.sena_efectiva)
+        r = reserva_de.get(d.id)
+        if r is not None and (r.giftcard_descuento_uyu or 0) > 0:
+            disp = gc_resto.setdefault(r.id, float(r.giftcard_descuento_uyu or 0))
+            quita = min(disp, falta)
+            gc_resto[r.id] = disp - quita
+            falta -= quita
+        d._falta_override = round(falta, 2)
     total = sum(d.precio_falta_uyu for d in reservados)
     return {
         "titulos": len(reservados),
