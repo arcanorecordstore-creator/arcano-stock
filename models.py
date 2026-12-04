@@ -1233,6 +1233,12 @@ class Reserva(db.Model):
     giftcard_id = db.Column(db.Integer, nullable=True, index=True)
     giftcard_descuento_uyu = db.Column(db.Float, nullable=False, default=0.0)
 
+    # Codigo de descuento (v6.80): que codigo uso y cuanto le desconto en total. El precio
+    # de cada disco del pedido YA tiene el descuento aplicado (precio_uyu_snap): esto es
+    # solo para mostrarlo y contar los usos del codigo.
+    descuento_codigo = db.Column(db.String(30), nullable=True, index=True)
+    descuento_uyu = db.Column(db.Float, nullable=True)
+
     # Entrega / envio (solo en COMPRAS; las reservas a coordinar se arreglan por WhatsApp)
     entrega_tipo = db.Column(db.String(20), nullable=True)   # retiro / montevideo / interior
     envio_costo_uyu = db.Column(db.Float, nullable=False, default=0.0)
@@ -1586,6 +1592,47 @@ def normalizar_codigo_giftcard(texto) -> str:
     if len(t) != 8:
         return ""
     return f"ARC-{t[:4]}-{t[4:]}"
+
+
+# ---------------------------------------------------------------------------
+# CODIGOS DE DESCUENTO (v6.80). Un codigo publico (ej NAVIDAD) que muchos clientes pueden
+# usar en el checkout. Decisiones de Facundo: % o monto fijo; fechas de inicio y fin
+# opcionales; limite de usos opcional; compra minima opcional (discos y/o monto); solo
+# discos Disponibles a precio normal (no se suma a ofertas ni Fire Sale, no aplica a
+# pre-orders ni Mystery Box); no se junta con una gift card. El descuento queda en el
+# precio de cada disco del pedido: caja, contabilidad y ventas cuentan lo cobrado.
+# ---------------------------------------------------------------------------
+def normalizar_codigo_descuento(texto) -> str:
+    """' navidad-10 ' -> 'NAVIDAD10'. Solo letras y numeros, en mayusculas."""
+    import re
+    return re.sub(r"[^A-Za-z0-9]", "", str(texto or "")).upper()[:30]
+
+
+class CodigoDescuento(db.Model):
+    __tablename__ = "codigos_descuento"
+
+    id = db.Column(db.Integer, primary_key=True)
+    codigo = db.Column(db.String(30), unique=True, nullable=False, index=True)
+    tipo = db.Column(db.String(12), nullable=False, default="porcentaje")   # porcentaje / monto
+    valor = db.Column(db.Float, nullable=False, default=0.0)
+    desde = db.Column(db.Date, nullable=True)        # vacio = desde ya
+    hasta = db.Column(db.Date, nullable=True)        # vacio = sin vencimiento (incluye ese dia)
+    max_usos = db.Column(db.Integer, nullable=True)  # vacio = sin limite
+    min_discos = db.Column(db.Integer, nullable=True)
+    min_monto = db.Column(db.Float, nullable=True)
+    activo = db.Column(db.Boolean, nullable=False, default=True)
+    nota = db.Column(db.String(200), nullable=True)
+    creado = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def descripcion(self) -> str:
+        if self.tipo == "monto":
+            return "$ {:,.0f} de descuento".format(self.valor or 0).replace(",", ".")
+        v = self.valor or 0
+        return ("%d%%" % v if float(v).is_integer() else "%s%%" % v) + " de descuento"
+
+    def __repr__(self) -> str:
+        return f"<CodigoDescuento {self.codigo} {self.tipo} {self.valor}>"
 
 
 class GiftCard(db.Model):
@@ -2531,6 +2578,9 @@ def _migrate_schema(app):
                 "giftcard_id": "INTEGER",
                 "giftcard_descuento_uyu": "FLOAT DEFAULT 0",
                 "mp_ref": "VARCHAR(40)",
+                # Codigos de descuento (v6.80)
+                "descuento_codigo": "VARCHAR(30)",
+                "descuento_uyu": "FLOAT",
             }
             for _col, _ddl in _radds.items():
                 if _col not in _rcols:

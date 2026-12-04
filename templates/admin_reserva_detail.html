@@ -392,6 +392,12 @@ Montevideo, Uruguay</div>
             {% endif %}
             {% endfor %}
 
+            {% if reserva.descuento_codigo %}
+            <div class="reserva-item-total reserva-dc">
+                <span>Us&oacute; el c&oacute;digo {{ reserva.descuento_codigo }} <small>(ya descontado en los precios)</small></span>
+                <strong>&minus; $ {{ '{:,.0f}'.format(reserva.descuento_uyu or 0).replace(',', '.') }}</strong>
+            </div>
+            {% endif %}
             {% if reserva.giftcard_descuento_uyu %}
             <div class="reserva-item-total">
                 <span>Pagado con gift card</span>

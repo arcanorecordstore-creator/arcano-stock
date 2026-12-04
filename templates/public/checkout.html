@@ -66,7 +66,7 @@
         <div class="ck-pago">
             {# Gift card: se valida en vivo y descuenta del total (v6.74) #}
             <div class="ck-giftcard">
-                <label for="giftcard_codigo" class="ck-gc-label">&iquest;Ten&eacute;s un c&oacute;digo de descuento o gift card?</label>
+                <label for="giftcard_codigo" class="ck-gc-label">&iquest;Ten&eacute;s un c&oacute;digo de descuento o una gift card?</label>
                 <div class="ck-gc-row">
                     <div class="form-field ck-gc-field">
                         <input type="text" id="giftcard_codigo" name="giftcard_codigo" value="{{ form.giftcard_codigo or '' }}" placeholder="Escrib&iacute; el c&oacute;digo ac&aacute;" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20">
@@ -215,6 +215,8 @@
 
     // Gift card aplicada (saldo validado por el servidor)
     var gcSaldo = 0, gcCodigo = '';
+    // Codigo de descuento (calculado por el servidor sobre este carrito)
+    var dcDesc = 0, dcCodigo = '';
     function gcActiva() { return gcSaldo > 0; }
     function metodoSel() {
         var s = document.querySelector('input[name="metodo"]:checked');
@@ -259,7 +261,7 @@
         var cont = document.getElementById('checkout-desglose');
         if (!cont) return;
         var envio = envioActual();
-        var base = subtotalActual + envio;
+        var base = subtotalActual - dcDesc + envio;
         var gcDesc = gcActiva() ? Math.min(gcSaldo, base) : 0;
         var resto = base - gcDesc;
         var cubreTodo = gcActiva() && resto <= 0.5;
@@ -281,6 +283,9 @@
             else envTxt = envio > 0 ? ('$ ' + envio.toLocaleString('es-UY')) : 'Gratis';
             var eLabel = e === 'retiro' ? 'Retiro en Pocitos' : e === 'interior' ? 'Envío al interior' : 'Envío en Montevideo';
             h += '<div class="checkout-desglose-row"><span>' + eLabel + '</span><span>' + envTxt + '</span></div>';
+        }
+        if (dcDesc > 0) {
+            h += '<div class="checkout-desglose-row checkout-desglose-gc"><span>C&oacute;digo ' + esc(dcCodigo) + '</span><span>&minus; $ ' + Math.round(dcDesc).toLocaleString('es-UY') + '</span></div>';
         }
         if (gcDesc > 0) {
             h += '<div class="checkout-desglose-row checkout-desglose-gc"><span>Gift card</span><span>&minus; $ ' + Math.round(gcDesc).toLocaleString('es-UY') + '</span></div>';
@@ -326,17 +331,43 @@
         gcMsg.classList.toggle('is-ok', !!ok);
     }
     function gcQuitar() {
-        gcSaldo = 0; gcCodigo = '';
+        gcSaldo = 0; gcCodigo = ''; dcDesc = 0; dcCodigo = '';
         gcIn.readOnly = false; gcIn.value = '';
         gcBtn.textContent = 'Aplicar';
         gcMostrar('', false);
         actualizarEntrega();
     }
     function gcAplicar() {
-        if (gcCodigo) { gcQuitar(); return; }
+        if (gcCodigo || dcCodigo) { gcQuitar(); return; }
         var cod = (gcIn.value || '').trim();
-        if (!cod) { gcMostrar('Escrib\u00ed el c\u00f3digo de la gift card.', false); return; }
+        if (!cod) { gcMostrar('Escrib\u00ed el c\u00f3digo.', false); return; }
         gcBtn.disabled = true;
+        // Primero: es un codigo de descuento? Si no, se prueba como gift card.
+        fetch('{{ url_for("api_descuento_validar") }}', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ codigo: cod, ids: idsField.value || '' })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+            if (d && d.es_descuento) {
+                if (d.ok) {
+                    dcDesc = d.descuento; dcCodigo = d.codigo;
+                    gcIn.value = d.codigo; gcIn.readOnly = true;
+                    gcBtn.textContent = 'Quitar';
+                    gcMostrar(d.mensaje, true);
+                } else {
+                    dcDesc = 0; dcCodigo = '';
+                    gcMostrar(d.error || 'Ese c\u00f3digo no es v\u00e1lido.', false);
+                }
+                actualizarEntrega();
+                gcBtn.disabled = false;
+                return;
+            }
+            gcValidarGiftcard(cod);
+        }).catch(function () {
+            gcMostrar('No pudimos validar el c\u00f3digo. Prob\u00e1 de nuevo.', false);
+            gcBtn.disabled = false;
+        });
+    }
+    function gcValidarGiftcard(cod) {
         fetch('{{ url_for("api_giftcard_validar") }}', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ codigo: cod })

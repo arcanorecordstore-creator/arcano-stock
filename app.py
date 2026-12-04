@@ -51,6 +51,8 @@ from models import (
     GIFTCARD_MAXIMO,
     generar_codigo_giftcard,
     normalizar_codigo_giftcard,
+    CodigoDescuento,
+    normalizar_codigo_descuento,
 )
 import vision
 import scraper
@@ -60,7 +62,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.79"
+APP_VERSION = "6.80"
 import metrics
 import auth
 import mailer
@@ -8487,9 +8489,16 @@ def register_routes(app: Flask) -> None:
         # Usar el precio REAL a cobrar (Fire Sale u oferta si aplica) para cobrar lo
         # mismo que ve el cliente en el checkout/mail, y descartar los sin precio
         # (un unit_price 0 rompe la preferencia).
-        discos_cobrables = [d for d in discos if (_precio_a_cobrar(d) or 0) > 0]
+        # El precio de cada disco es el que quedo anotado en el pedido (con el codigo de
+        # descuento si lo uso); si no estuviera, el precio a cobrar de hoy.
+        _snap = {it.disc_id: it.precio_uyu_snap for it in reserva.items
+                 if it.disc_id and (it.precio_uyu_snap or 0) > 0}
+
+        def _precio_mp(d):
+            return _snap.get(d.id) or _precio_a_cobrar(d)
+        discos_cobrables = [d for d in discos if (_precio_mp(d) or 0) > 0]
         extras = [e for e in (extras or []) if float(e.get("unit_price") or 0) > 0]
-        subtotal = (sum((_precio_a_cobrar(d) or 0) for d in discos_cobrables)
+        subtotal = (sum((_precio_mp(d) or 0) for d in discos_cobrables)
                     + sum(float(e["unit_price"]) for e in extras))
         if subtotal <= 0:
             return None
@@ -8512,7 +8521,7 @@ def register_routes(app: Flask) -> None:
             recargo = mp.calcular_recargo(subtotal)
             items = [
                 {"title": f"{d.artista} - {d.titulo}", "quantity": 1,
-                 "unit_price": float(_precio_a_cobrar(d) or 0)}
+                 "unit_price": float(_precio_mp(d) or 0)}
                 for d in discos_cobrables
             ]
             for e in extras:
@@ -9019,6 +9028,112 @@ def register_routes(app: Flask) -> None:
                                minimo=GIFTCARD_MINIMO, maximo=GIFTCARD_MAXIMO, **ctx)
 
     _gc_validar_hits: dict = {}
+
+    # ------------------------------------------------------------------
+    # Codigos de descuento (v6.80)
+    # ------------------------------------------------------------------
+    def _dc_usos(codigo):
+        """Cuantas veces se uso el codigo: compras pagadas, pedidos a coordinar o por
+        transferencia que siguen abiertos, y pagos de Mercado Pago iniciados hace menos
+        de una hora (un pago abandonado no gasta un uso para siempre). Cancelados o
+        borrados no cuentan."""
+        limite_mp = datetime.utcnow() - timedelta(hours=1)
+        n = 0
+        for r in Reserva.query.filter(Reserva.descuento_codigo == codigo,
+                                      Reserva.estado != "Cancelada").all():
+            if r.pagado or r.estado == "Pagada":
+                n += 1
+            elif (r.metodo_pago or "") == "mercadopago":
+                if r.fecha and r.fecha >= limite_mp:
+                    n += 1
+            else:
+                n += 1
+        return n
+
+    def _dc_elegible(d):
+        """El descuento solo va a discos Disponibles a precio normal: no se suma a una
+        oferta ni al Fire Sale, y no aplica a pre-orders, encargos ni a la Mystery Box."""
+        return (d is not None and d.estado == "Disponible"
+                and not getattr(d, "es_mystery_box", False)
+                and not d.en_oferta and not getattr(d, "en_fire_sale_activo", False)
+                and (d.precio_uyu or 0) > 0)
+
+    def _dc_calcular(dc, discos, ya_elegibles=None):
+        """(ok, mensaje, {disc_id: precio_con_descuento}, total_descontado).
+        ya_elegibles: ids que ya se controlaron antes de apartarlos (al apartar pasan a
+        Reservado y dejarian de ser 'Disponibles')."""
+        _f = lambda x: "$ {:,.0f}".format(x).replace(",", ".")
+        hoy = today_uy()
+        if dc is None or not dc.activo:
+            return False, "Ese código no es válido.", {}, 0.0
+        if dc.desde and hoy < dc.desde:
+            return False, "Ese código todavía no está activo.", {}, 0.0
+        if dc.hasta and hoy > dc.hasta:
+            return False, "Ese código ya venció.", {}, 0.0
+        if dc.max_usos and _dc_usos(dc.codigo) >= dc.max_usos:
+            return False, "Ese código ya se usó todas las veces que se podía.", {}, 0.0
+        eleg = [d for d in discos if (d.id in ya_elegibles if ya_elegibles is not None else _dc_elegible(d))]
+        if not eleg:
+            return False, ("El código es para discos disponibles a precio normal: ninguno de "
+                           "tu pedido entra (los que están en oferta o en pre-order no suman)."), {}, 0.0
+        sub = sum(float(d.precio_uyu) for d in eleg)
+        if dc.min_discos and len(eleg) < dc.min_discos:
+            return False, ("El código es comprando %d discos o más (a precio normal). "
+                           "Te faltan %d." % (dc.min_discos, dc.min_discos - len(eleg))), {}, 0.0
+        if dc.min_monto and sub < dc.min_monto - 0.5:
+            return False, ("El código es para compras desde %s (en discos a precio normal)."
+                           % _f(dc.min_monto)), {}, 0.0
+        precios = {}
+        if dc.tipo == "monto":
+            total = min(float(dc.valor or 0), sub)
+            resto = round(total)
+            orden = sorted(eleg, key=lambda d: -float(d.precio_uyu))
+            for k, d in enumerate(orden):
+                p = float(d.precio_uyu)
+                quita = resto if k == len(orden) - 1 else min(resto, round(total * p / sub))
+                quita = min(quita, p)
+                resto -= quita
+                precios[d.id] = round(p - quita, 2)
+        else:
+            pct = max(0.0, min(100.0, float(dc.valor or 0)))
+            for d in eleg:
+                precios[d.id] = float(round(float(d.precio_uyu) * (1 - pct / 100.0)))
+        total = round(sum(float(d.precio_uyu) - precios[d.id] for d in eleg), 2)
+        if total <= 0:
+            return False, "Ese código no es válido.", {}, 0.0
+        _aclara = (" · solo sobre los discos a precio normal" if len(eleg) < len(discos) else "")
+        return (True, "✓ Código %s: %s (− %s)%s" % (dc.codigo, dc.descripcion, _f(total), _aclara),
+                precios, total)
+
+    def _dc_buscar(texto):
+        cod = normalizar_codigo_descuento(texto)
+        return CodigoDescuento.query.filter_by(codigo=cod).first() if cod else None
+
+    @app.route("/api/descuento/validar", methods=["POST"])
+    def api_descuento_validar():
+        """El checkout pregunta si un codigo es de descuento y cuanto descuenta sobre
+        su carrito. Si no es un codigo de descuento, responde es_descuento=False y el
+        checkout lo prueba como gift card. Comparte el tope de intentos por conexion."""
+        import time as _t
+        ip = _client_ip()
+        ahora = _t.time()
+        marcas = [x for x in _gc_validar_hits.get(ip, []) if ahora - x < 600]
+        if len(marcas) >= 20:
+            return jsonify({"ok": False, "es_descuento": True,
+                            "error": "Probaste muchos códigos. Esperá un rato."}), 429
+        data = request.get_json(silent=True) or {}
+        dc = _dc_buscar(data.get("codigo"))
+        if dc is None:
+            return jsonify({"ok": False, "es_descuento": False})
+        marcas.append(ahora)
+        _gc_validar_hits[ip] = marcas
+        ids = [int(x) for x in str(data.get("ids") or "").split(",") if x.strip().isdigit()][:100]
+        discos = [d for d in (Disc.query.filter(Disc.id.in_(ids)).all() if ids else []) if _vendible_web(d)]
+        ok, msg, precios, total = _dc_calcular(dc, discos)
+        if not ok:
+            return jsonify({"ok": False, "es_descuento": True, "error": msg})
+        return jsonify({"ok": True, "es_descuento": True, "codigo": dc.codigo, "descuento": total,
+                        "mensaje": msg, "precios": {str(k): v for k, v in precios.items()}})
 
     @app.route("/api/giftcard/validar", methods=["POST"])
     def api_giftcard_validar():
@@ -10800,11 +10915,22 @@ def register_routes(app: Flask) -> None:
             # como en una compra y el envio en Montevideo es GRATIS (decision de Facundo).
             _gc_raw = (request.form.get("giftcard_codigo") or "").strip()
             gc_obj = None
-            if _gc_raw:
+            # Codigo de descuento (v6.80): el mismo campo. Si el texto es un codigo de
+            # descuento, NO es una gift card (no se pueden juntar: decision de Facundo).
+            dc_obj = _dc_buscar(_gc_raw) if _gc_raw else None
+            dc_eleg = set()
+            if dc_obj is not None:
+                _dc_ok, _dc_msg, _dc_p, _ = _dc_calcular(dc_obj, disponibles)
+                if _dc_ok:
+                    dc_eleg = set(_dc_p)
+                else:
+                    errores.append(_dc_msg)
+                    dc_obj = None
+            elif _gc_raw:
                 _gc_cod = normalizar_codigo_giftcard(_gc_raw)
                 gc_obj = GiftCard.query.filter_by(codigo=_gc_cod).first() if _gc_cod else None
                 if gc_obj is None or not gc_obj.se_puede_usar:
-                    errores.append("Ese c&oacute;digo de gift card no es v&aacute;lido o ya no tiene saldo.")
+                    errores.append("Ese c&oacute;digo no es v&aacute;lido (o la gift card ya no tiene saldo).")
                     gc_obj = None
 
             # --- Entrega / envio: SOLO aplica en COMPRA (transferencia o Mercado Pago).
@@ -10960,6 +11086,18 @@ def register_routes(app: Flask) -> None:
                               "se quitaron de tu pedido.", "info")
                         if es_compra and not hay_box and not (gc_obj is not None and entrega_tipo == "montevideo"):
                             envio_costo = _calcular_envio_uyu(entrega_tipo, len(disponibles))
+
+                # Codigo de descuento: sobre los discos que quedaron en el pedido (si se
+                # perdio alguno al apartar, se recalcula; si ya no llega al minimo, sale).
+                if dc_obj is not None:
+                    _ok2, _msg2, _p2, _t2 = _dc_calcular(
+                        dc_obj, [d for d in disponibles if d.id in dc_eleg], ya_elegibles=dc_eleg)
+                    if _ok2:
+                        _precio_snap.update(_p2)
+                        reserva.descuento_codigo = dc_obj.codigo
+                        reserva.descuento_uyu = _t2
+                    else:
+                        flash("No pudimos aplicar el c&oacute;digo: " + _msg2, "warning")
 
                 # Entrega / envio (solo compras; en "coordinar" queda todo en null / 0)
                 reserva.entrega_tipo = entrega_tipo
@@ -12040,6 +12178,113 @@ def register_routes(app: Flask) -> None:
               + (f" y enviada a {email}." if email and mailer.can_send() else ". Descarg&aacute; el PDF para d&aacute;rsela."),
               "success")
         return redirect(url_for("admin_giftcards"))
+
+    # ------------------------------------------------------------------
+    # Admin de codigos de descuento (Gestion -> Codigos de descuento) v6.80
+    # ------------------------------------------------------------------
+    def _dc_form(f, dc=None):
+        """Lee el formulario de un codigo. Devuelve (datos, error)."""
+        cod = normalizar_codigo_descuento(f.get("codigo"))
+        if len(cod) < 3:
+            return None, "El c&oacute;digo tiene que tener al menos 3 letras o n&uacute;meros (ej: NAVIDAD)."
+        _gcn = normalizar_codigo_giftcard(cod)
+        if (cod.startswith("ARC") and len(cod) == 11) or (
+                _gcn and GiftCard.query.filter_by(codigo=_gcn).first() is not None):
+            return None, "Ese c&oacute;digo es igual al de una gift card: eleg&iacute; otro."
+        otro = CodigoDescuento.query.filter_by(codigo=cod).first()
+        if otro is not None and (dc is None or otro.id != dc.id):
+            return None, f"Ya existe el c&oacute;digo {cod}."
+        tipo = "monto" if f.get("tipo") == "monto" else "porcentaje"
+        valor = _parse_monto_caja(f.get("valor")) or 0
+        if valor <= 0 or (tipo == "porcentaje" and valor >= 100):
+            return None, ("Pon&eacute; cu&aacute;nto descuenta: un porcentaje entre 1 y 99."
+                          if tipo == "porcentaje" else "Pon&eacute; cu&aacute;nto descuenta en pesos.")
+
+        def _fecha(k):
+            v = (f.get(k) or "").strip()
+            if not v:
+                return None
+            try:
+                return datetime.strptime(v, "%Y-%m-%d").date()
+            except ValueError:
+                return "x"
+        desde, hasta = _fecha("desde"), _fecha("hasta")
+        if "x" in (desde, hasta):
+            return None, "Revis&aacute; las fechas."
+        if desde and hasta and hasta < desde:
+            return None, "La fecha de fin es anterior a la de inicio."
+
+        def _entero(k):
+            v = (f.get(k) or "").strip()
+            return int(v) if v.isdigit() and int(v) > 0 else None
+        datos = dict(codigo=cod, tipo=tipo, valor=round(valor, 2), desde=desde, hasta=hasta,
+                     max_usos=_entero("max_usos"), min_discos=_entero("min_discos"),
+                     min_monto=(_parse_monto_caja(f.get("min_monto")) or None),
+                     nota=(f.get("nota") or "").strip()[:200] or None)
+        return datos, None
+
+    @app.route("/admin/descuentos", methods=["GET", "POST"])
+    @auth.admin_required
+    def admin_descuentos():
+        if request.method == "POST":
+            datos, err = _dc_form(request.form)
+            if err:
+                flash(err, "error")
+            else:
+                db.session.add(CodigoDescuento(activo=True, **datos))
+                db.session.commit()
+                flash(f"C&oacute;digo {datos['codigo']} creado.", "success")
+            return redirect(url_for("admin_descuentos"))
+        hoy = today_uy()
+        filas = []
+        for dc in CodigoDescuento.query.order_by(CodigoDescuento.creado.desc(), CodigoDescuento.id.desc()).all():
+            pagadas = (Reserva.query.filter(Reserva.descuento_codigo == dc.codigo)
+                       .filter((Reserva.estado == "Pagada") | (Reserva.pagado.is_(True))).all())
+            if not dc.activo:
+                est = ("off", "Apagado")
+            elif dc.desde and hoy < dc.desde:
+                est = ("prox", "Empieza el " + dc.desde.strftime("%d/%m"))
+            elif dc.hasta and hoy > dc.hasta:
+                est = ("off", "Vencido")
+            else:
+                est = ("on", "Activo")
+            usos = _dc_usos(dc.codigo)
+            if est[0] == "on" and dc.max_usos and usos >= dc.max_usos:
+                est = ("off", "Sin usos")
+            filas.append(dict(dc=dc, usos=usos, ventas=len(pagadas), estado=est,
+                              descontado=sum((r.descuento_uyu or 0) for r in pagadas)))
+        return render_template("admin_descuentos.html", filas=filas)
+
+    @app.route("/admin/descuentos/<int:dc_id>", methods=["POST"])
+    @auth.admin_required
+    def admin_descuento_editar(dc_id):
+        dc = CodigoDescuento.query.get_or_404(dc_id)
+        accion = request.form.get("accion")
+        if accion == "activo":
+            dc.activo = not dc.activo
+            db.session.commit()
+            flash(f"C&oacute;digo {dc.codigo} {'prendido' if dc.activo else 'apagado'}.", "success")
+        elif accion == "borrar":
+            if Reserva.query.filter(Reserva.descuento_codigo == dc.codigo).first():
+                flash("Ese c&oacute;digo ya se us&oacute;: no se borra (queda en los pedidos). Apagalo.", "warning")
+            else:
+                db.session.delete(dc)
+                db.session.commit()
+                flash("C&oacute;digo borrado.", "success")
+        else:
+            datos, err = _dc_form(request.form, dc)
+            if err:
+                flash(err, "error")
+            else:
+                usado = Reserva.query.filter(Reserva.descuento_codigo == dc.codigo).first() is not None
+                if usado and datos["codigo"] != dc.codigo:
+                    flash("Ese c&oacute;digo ya se us&oacute;: no se le puede cambiar el nombre.", "warning")
+                    datos["codigo"] = dc.codigo
+                for k, v in datos.items():
+                    setattr(dc, k, v)
+                db.session.commit()
+                flash(f"C&oacute;digo {dc.codigo} guardado.", "success")
+        return redirect(url_for("admin_descuentos"))
 
     @app.route("/admin/gift-cards/<int:gc_id>/pdf")
     @auth.admin_required

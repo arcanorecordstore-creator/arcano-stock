@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block title %}C&oacute;digos de descuento &middot; Arcano{% endblock %}
+
+{% macro campos(dc=None) %}
+<div class="form-row">
+    <div class="form-field"><label>C&oacute;digo <span class="form-field-hint">(lo que escribe el cliente, ej: NAVIDAD)</span></label>
+        <input type="text" name="codigo" maxlength="30" required value="{{ dc.codigo if dc else '' }}" autocapitalize="characters" spellcheck="false"></div>
+    <div class="form-field"><label>Tipo</label>
+        <select name="tipo">
+            <option value="porcentaje" {% if not dc or dc.tipo == 'porcentaje' %}selected{% endif %}>Porcentaje (%)</option>
+            <option value="monto" {% if dc and dc.tipo == 'monto' %}selected{% endif %}>Monto fijo ($)</option>
+        </select></div>
+    <div class="form-field"><label>Cu&aacute;nto descuenta</label>
+        <input type="number" name="valor" min="1" step="any" required value="{{ ('%g' % dc.valor) if dc else '' }}" placeholder="10"></div>
+</div>
+<div class="form-row">
+    <div class="form-field"><label>Empieza <span class="form-field-hint">(opcional)</span></label>
+        <input type="date" name="desde" value="{{ dc.desde.isoformat() if dc and dc.desde else '' }}"></div>
+    <div class="form-field"><label>Termina <span class="form-field-hint">(opcional, incluye ese d&iacute;a)</span></label>
+        <input type="date" name="hasta" value="{{ dc.hasta.isoformat() if dc and dc.hasta else '' }}"></div>
+    <div class="form-field"><label>L&iacute;mite de usos <span class="form-field-hint">(opcional)</span></label>
+        <input type="number" name="max_usos" min="1" step="1" value="{{ dc.max_usos if dc and dc.max_usos else '' }}" placeholder="Sin l&iacute;mite"></div>
+</div>
+<div class="form-row">
+    <div class="form-field"><label>M&iacute;nimo de discos <span class="form-field-hint">(opcional)</span></label>
+        <input type="number" name="min_discos" min="1" step="1" value="{{ dc.min_discos if dc and dc.min_discos else '' }}" placeholder="Sin m&iacute;nimo"></div>
+    <div class="form-field"><label>Compra m&iacute;nima $ <span class="form-field-hint">(opcional)</span></label>
+        <input type="number" name="min_monto" min="1" step="1" value="{{ '%d' % dc.min_monto if dc and dc.min_monto else '' }}" placeholder="Sin m&iacute;nimo"></div>
+    <div class="form-field"><label>Nota <span class="form-field-hint">(solo para vos)</span></label>
+        <input type="text" name="nota" maxlength="200" value="{{ dc.nota or '' if dc else '' }}" placeholder="Ej: posteo de Navidad"></div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1 class="page-title">C&oacute;digos de descuento</h1>
+        <p class="page-sub">C&oacute;digos que cualquiera puede usar en el checkout (por ejemplo, uno que publiques en Instagram). Solo descuentan discos <strong>Disponibles a precio normal</strong>: no se suman a ofertas ni al Fire Sale, no aplican a pre-orders ni a la Mystery Box, y no se pueden juntar con una gift card. La venta se cuenta con el precio ya descontado.</p>
+    </div>
+</div>
+
+<details class="gca-nueva" {% if not filas %}open{% endif %}>
+    <summary class="btn btn-ghost">+ Crear un c&oacute;digo</summary>
+    <form method="post" action="{{ url_for('admin_descuentos') }}" class="gca-form dca-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {{ campos() }}
+        <button type="submit" class="btn btn-primary btn-sm">Crear c&oacute;digo</button>
+        <p class="form-field-hint">Lo que dejes vac&iacute;o no limita: sin fechas vale siempre, sin l&iacute;mite se usa cuantas veces quieran. El m&iacute;nimo cuenta solo los discos que entran en el descuento.</p>
+    </form>
+</details>
+
+{% if filas %}
+<div class="cli-table-wrap">
+<table class="cli-table gca-table">
+    <thead>
+        <tr><th>C&oacute;digo</th><th>Estado</th><th>Descuento</th><th>Condiciones</th><th class="num">Usos</th><th class="num">Ventas</th><th class="num">Descontado</th><th></th></tr>
+    </thead>
+    <tbody>
+        {% for f in filas %}{% set dc = f.dc %}
+        <tr>
+            <td class="gca-cod">{{ dc.codigo }}{% if dc.nota %}<div class="gca-sub">{{ dc.nota }}</div>{% endif %}</td>
+            <td><span class="gca-estado dca-{{ f.estado[0] }}">{{ f.estado[1] }}</span></td>
+            <td class="dca-desc">{{ dc.descripcion }}</td>
+            <td class="gca-sub dca-cond">
+                {% if dc.desde or dc.hasta %}{% if dc.desde %}desde {{ dc.desde.strftime('%d/%m/%Y') }} {% endif %}{% if dc.hasta %}hasta {{ dc.hasta.strftime('%d/%m/%Y') }}{% endif %}{% else %}sin fechas{% endif %}
+                {% if dc.min_discos %}<br>m&iacute;nimo {{ dc.min_discos }} disco{{ '' if dc.min_discos == 1 else 's' }}{% endif %}
+                {% if dc.min_monto %}<br>compra m&iacute;nima $ {{ '{:,.0f}'.format(dc.min_monto).replace(',', '.') }}{% endif %}
+            </td>
+            <td class="num">{{ f.usos }}{% if dc.max_usos %} / {{ dc.max_usos }}{% endif %}</td>
+            <td class="num">{{ f.ventas }}</td>
+            <td class="num">$ {{ '{:,.0f}'.format(f.descontado).replace(',', '.') }}</td>
+            <td class="gca-acciones">
+                <form method="post" action="{{ url_for('admin_descuento_editar', dc_id=dc.id) }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="accion" value="activo">
+                    <button type="submit" class="btn btn-ghost btn-xs">{{ 'Apagar' if dc.activo else 'Prender' }}</button>
+                </form>
+                {% if f.usos == 0 and f.ventas == 0 %}
+                <form method="post" action="{{ url_for('admin_descuento_editar', dc_id=dc.id) }}" onsubmit="return confirm('¿Borrar el código {{ dc.codigo }}? Nadie lo usó todavía.');">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="accion" value="borrar">
+                    <button type="submit" class="btn btn-ghost btn-xs gca-anular">Borrar</button>
+                </form>
+                {% endif %}
+            </td>
+        </tr>
+        <tr class="dca-edit-row">
+            <td colspan="8">
+                <details class="dca-edit"><summary>Editar {{ dc.codigo }}</summary>
+                    <form method="post" action="{{ url_for('admin_descuento_editar', dc_id=dc.id) }}" class="gca-form dca-form">
+                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="accion" value="editar">
+                        {{ campos(dc) }}
+                        <button type="submit" class="btn btn-primary btn-sm">Guardar</button>
+                    </form>
+                </details>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+</div>
+<p class="form-field-hint dca-ayuda">Usos: compras pagadas y pedidos abiertos (los de Mercado Pago sin pagar dejan de contar a la hora). Ventas: compras ya pagadas con el c&oacute;digo.</p>
+{% endif %}
+
+<style>
+.gca-nueva { margin: 18px 0 22px; }
+.gca-nueva > summary { list-style: none; cursor: pointer; display: inline-flex; }
+.gca-nueva > summary::-webkit-details-marker { display: none; }
+.gca-form { margin-top: 12px; max-width: 760px; }
+.gca-cod { letter-spacing: .04em; white-space: nowrap; font-weight: 600; }
+.gca-sub { font-size: 12px; color: var(--text-4); margin-top: 2px; }
+.gca-estado { display: inline-block; font-size: 11px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border-2); white-space: nowrap; }
+.dca-on { background: #E9D1AF; color: #3D3033; border-color: #E9D1AF; }
+.dca-prox { color: var(--text-2); }
+.dca-off { color: var(--text-4); }
+.gca-acciones { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.gca-acciones form { margin: 0; }
+.dca-cond { line-height: 1.5; }
+.gca-table th, .gca-table td.num { white-space: nowrap; }
+.gca-table td.num { font-variant-numeric: tabular-nums; }
+.dca-desc { min-width: 120px; }
+.dca-edit-row td { padding-top: 0; border-top: 0; }
+.dca-edit summary { cursor: pointer; font-size: 12px; color: var(--text-3); }
+.dca-ayuda { margin-top: 10px; }
+</style>
+{% endblock %}
