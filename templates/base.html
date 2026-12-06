@@ -30,6 +30,7 @@
     {% if _prev == 'actual' %}{% set _at = '' %}{% elif _prev in _ats %}{% set _at = _prev %}{% else %}{% set _at = admin_diseno or '' %}{% endif %}
     {% set _en_prev = _prev in _ats or _prev == 'actual' %}
     {% if _at in _ats %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_temas/' ~ _at ~ '.css') }}">{% endif %}
+    {% if _at == 'funda' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/cinta.css') }}">{% endif %}
     <script>
         // Aplica el tema guardado ANTES de renderizar (evita el parpadeo oscuro)
         (function () {
@@ -44,6 +45,7 @@
     </script>
 </head>
 <body class="app{% if _at in _ats %} admin-tema-{{ _at }}{% endif %}">
+    {% if _at == 'funda' %}<div class="fondo-cinta" aria-hidden="true"><i></i><i></i><i></i></div>{% endif %}
     <div class="app-shell">
         <header class="topbar">
             <div class="topbar-brand">

@@ -61,6 +61,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/temas/_vista.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/temas/_comun.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/temas/_claro.css') }}">
+    {% if _tema == 'picture' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/cinta.css') }}">{% endif %}
     {# Modo con el que arranca (Ajustes -> Diseno de la tienda). ?modo=claro|oscuro previsualiza sin guardar. #}
     {% set _modo_q = request.args.get('modo') %}
     {% set _modo_def = 'dark' if (_tema in _temas and (_modo_q or modo_defecto) == 'oscuro') else 'light' %}
@@ -83,6 +84,7 @@
     </script>
 </head>
 <body class="public-body{% if _tema in _temas %} tema-{{ _tema }}{% endif %}{% if _carr in ('compacto', 'carrete') %} carr-{{ _carr }}{% endif %}" data-logged-in="{% if cliente_actual %}1{% else %}0{% endif %}">
+{% if _tema == 'picture' %}<div class="fondo-cinta" aria-hidden="true"><i></i><i></i><i></i></div>{% endif %}
 
 {% if anuncio_texto %}
 <a href="{{ url_for('home') }}#catalogo" class="public-anuncio-bar" aria-label="Ir al catalogo">{{ anuncio_texto }}</a>

@@ -1,0 +1,38 @@
+/* =====================================================================
+   FONDO "LA CINTA" (v6.81)
+   Las tres lineas paralelas del logo, que giran en U, gigantes y fijas
+   detras de todo. Tono sobre tono como pide el manual de marca:
+   marron oscuro sobre marron (modo oscuro) / beige sobre crema (claro).
+   Se usa en la tienda (diseno Picture) y en el admin (diseno Funda).
+   Markup: <div class="fondo-cinta" aria-hidden="true"><i></i><i></i><i></i></div>
+   como primer hijo del body (fuera de lo que cambia al navegar).
+   Geometria: centro de la curva en (--cx, --cy), radio exterior --R,
+   grosor de linea --s, distancia entre lineas --g. Cada linea es una caja
+   con borde arriba/izquierda/abajo y las esquinas izquierdas redondeadas
+   (= media circunferencia), que sigue recta hasta el borde derecho.
+   ===================================================================== */
+.fondo-cinta {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+    --c: rgba(26, 19, 21, .34);
+    --R: 40vh; --cx: 13vw; --cy: 56vh; --s: 22px; --g: 44px;
+}
+[data-theme="light"] .fondo-cinta { --c: rgba(233, 209, 175, .58); }
+
+.fondo-cinta i {
+    position: absolute; display: block; box-sizing: border-box;
+    --r: calc(var(--R) - var(--k) * var(--g));
+    left: calc(var(--cx) - var(--r) - var(--s) / 2);
+    top: calc(var(--cy) - var(--r) - var(--s) / 2);
+    height: calc(2 * var(--r) + var(--s));
+    right: -40px;
+    border: var(--s) solid var(--c); border-right: 0;
+    border-radius: calc(var(--r) + var(--s) / 2) 0 0 calc(var(--r) + var(--s) / 2);
+}
+.fondo-cinta i:nth-child(1) { --k: 0; }
+.fondo-cinta i:nth-child(2) { --k: 1; }
+.fondo-cinta i:nth-child(3) { --k: 2; }
+
+@media (max-width: 700px) {
+    .fondo-cinta { --R: 30vh; --cx: 10vw; --s: 13px; --g: 26px; }
+}
+@media print { .fondo-cinta { display: none; } }
