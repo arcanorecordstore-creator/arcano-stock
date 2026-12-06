@@ -37,6 +37,7 @@ html[data-theme="light"] body:is(.tema-fundaviva, .tema-picture, .tema-tocadisco
 html[data-theme="light"] body:is(.tema-fundaviva, .tema-picture) .public-grid > .public-card:not(.public-card-mbox) .card-play-btn { color: #1E1C1C !important; }
 html[data-theme="light"] body.tema-picture:not(.vista-lista) .public-grid > .public-card:not(.public-card-mbox) .card-play-btn { color: #FFF7EC !important; }
 html[data-theme="light"] body:is(.tema-fundaviva, .tema-picture, .tema-tocadiscos) .public-card-mbox { background: #E9D1AF !important; }
+html[data-theme="light"] body.tema-picture .public-grid > .public-card:not(.public-card-mbox) { background: rgba(255, 247, 236, .9) !important; }
 html[data-theme="light"] body:is(.tema-fundaviva, .tema-picture, .tema-tocadiscos) .public-card-mbox .public-card-info { background: #E9D1AF !important; }
 html[data-theme="light"] body:is(.tema-fundaviva, .tema-picture, .tema-tocadiscos) .public-card-mbox .public-card-info :is(.public-card-artist, .public-card-title, .public-card-resena, .public-card-price) { color: #1E1C1C !important; }
 html[data-theme="light"] body:is(.tema-fundaviva, .tema-picture, .tema-tocadiscos) .public-disc-backdrop-fade { background: linear-gradient(to bottom, rgba(255,247,236,.55), #FFF7EC 85%) !important; }

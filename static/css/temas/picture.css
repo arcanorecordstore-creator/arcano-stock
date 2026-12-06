@@ -98,6 +98,8 @@ body.tema-picture .public-grid > .public-card {
     transition: border-color .6s var(--fv-ease);
 }
 body.tema-picture .public-grid > .public-card:hover { border-color: var(--border-3) !important; }
+/* v6.82: el marco de la tarjeta casi opaco (mismo tono que antes) para que la cinta del fondo no se vea a traves */
+body.tema-picture .public-grid > .public-card:not(.public-card-mbox) { background: rgba(67, 54, 57, .9) !important; }
 body.tema-picture .public-card-cover {
     position: relative; z-index: 1; border-radius: 20px !important; overflow: hidden; background: var(--fv-deep) !important;
     box-shadow: 0 16px 30px -18px rgba(0,0,0,.6);
