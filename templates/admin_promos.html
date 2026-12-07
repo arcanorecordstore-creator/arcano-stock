@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% block title %}Promos y regalos &middot; Arcano{% endblock %}
+
+{% from "_promo_switch.html" import interruptor, estilos with context %}
+
+{% macro plata(x) %}$ {{ '{:,.0f}'.format(x or 0).replace(',', '.') }}{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1 class="page-title">Promos y regalos</h1>
+        <p class="page-sub">Lo que vend&eacute;s aparte de los discos. Con el interruptor de cada una la prend&eacute;s o la apag&aacute;s en la tienda al instante; no se borra nada y la pod&eacute;s volver a prender cuando quieras.</p>
+    </div>
+</div>
+
+<div class="pr-grid">
+
+    {# ---------------- MYSTERY BOX ---------------- #}
+    <section class="pr-card {{ '' if estado.mbox else 'pr-card-off' }}" aria-labelledby="pr-mbox">
+        <header class="pr-head">
+            <h2 id="pr-mbox" class="pr-titulo">Mystery Box</h2>
+            {{ interruptor('mbox', estado.mbox, 'la Mystery Box') }}
+        </header>
+        <p class="pr-estado">{% if estado.mbox %}Se ve en la tienda y se puede pedir.{% else %}No se ve en la tienda ni se puede pedir. Las que ya te pidieron siguen igual.{% endif %}</p>
+        {% if mb.aviso and estado.mbox %}<p class="pr-aviso">{{ mb.aviso|safe }}</p>{% endif %}
+        <dl class="pr-datos">
+            <div><dt>Pagadas</dt><dd>{{ mb.pagadas }}</dd></div>
+            <div><dt>Esperando pago</dt><dd>{{ mb.pendientes }}</dd></div>
+        </dl>
+        <p class="pr-precios">
+            {% for cant, precio in mb.precios %}<span>{{ cant }} discos <strong>{{ plata(precio) }}</strong></span>{% endfor %}
+        </p>
+        <div class="pr-acciones">
+            {% if mb.disc %}
+            <a href="{{ url_for('disc_edit', disc_id=mb.disc.id) }}" class="btn btn-ghost btn-sm">Editar ficha</a>
+            {% if estado.mbox %}<a href="{{ url_for('public_disc', disc_id=mb.disc.id) }}" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">Ver en la tienda &#8599;</a>{% endif %}
+            {% endif %}
+            <a href="{{ url_for('admin_reservas') }}" class="btn btn-ghost btn-sm">Ver reservas</a>
+        </div>
+    </section>
+
+    {# ---------------- GIFT CARDS ---------------- #}
+    <section class="pr-card {{ '' if estado.giftcards else 'pr-card-off' }}" aria-labelledby="pr-gc">
+        <header class="pr-head">
+            <h2 id="pr-gc" class="pr-titulo">Gift cards</h2>
+            {{ interruptor('giftcards', estado.giftcards, 'las gift cards') }}
+        </header>
+        <p class="pr-estado">{% if estado.giftcards %}Se venden en la tienda.{% else %}No se venden en la tienda. Las que ya compraron se siguen pudiendo usar en el checkout.{% endif %}</p>
+        <dl class="pr-datos">
+            <div><dt>Vendidas</dt><dd>{{ gc.n_vendidas }}</dd></div>
+            <div><dt>Saldo sin usar</dt><dd>{{ plata(gc.saldo) }}</dd></div>
+            <div><dt>Esperando pago</dt><dd>{{ gc.n_pendientes }}</dd></div>
+        </dl>
+        {% if gc.n_con_saldo %}<p class="pr-nota">{{ gc.n_con_saldo }} gift card{{ '' if gc.n_con_saldo == 1 else 's' }} con saldo para usar: es plata ya cobrada que todav&iacute;a deb&eacute;s en discos.</p>{% endif %}
+        <div class="pr-acciones">
+            <a href="{{ url_for('admin_giftcards') }}" class="btn btn-primary btn-sm">Administrar gift cards</a>
+            {% if estado.giftcards %}<a href="{{ url_for('public_giftcards') }}" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">Ver en la tienda &#8599;</a>{% endif %}
+        </div>
+    </section>
+
+    {# ---------------- CODIGOS DE DESCUENTO ---------------- #}
+    <section class="pr-card {{ '' if estado.descuentos else 'pr-card-off' }}" aria-labelledby="pr-dc">
+        <header class="pr-head">
+            <h2 id="pr-dc" class="pr-titulo">C&oacute;digos de descuento</h2>
+            {{ interruptor('descuentos', estado.descuentos, 'los c&oacute;digos de descuento'|safe) }}
+        </header>
+        <p class="pr-estado">{% if estado.descuentos %}Funcionan en el checkout los c&oacute;digos que tengas prendidos.{% else %}Ning&uacute;n c&oacute;digo funciona en el checkout, aunque est&eacute; prendido en su lista.{% endif %}</p>
+        <dl class="pr-datos">
+            <div><dt>C&oacute;digos</dt><dd>{{ dc.n }}{% if dc.n %} <span class="pr-sub">({{ dc.n_prendidos }} prendido{{ '' if dc.n_prendidos == 1 else 's' }})</span>{% endif %}</dd></div>
+            <div><dt>Ventas</dt><dd>{{ dc.ventas }}</dd></div>
+            <div><dt>Descontado</dt><dd>{{ plata(dc.descontado) }}</dd></div>
+        </dl>
+        <div class="pr-acciones">
+            <a href="{{ url_for('admin_descuentos') }}" class="btn btn-primary btn-sm">Administrar c&oacute;digos</a>
+        </div>
+    </section>
+
+</div>
+
+<style>
+.pr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 18px; align-items: start; }
+.pr-card {
+    display: flex; flex-direction: column; gap: 12px; min-width: 0;
+    padding: 20px; border-radius: 20px; background: var(--bg-1); border: 1px solid var(--border-2);
+    transition: border-color .2s var(--ease, ease);
+}
+.pr-card-off { background: transparent; border-style: dashed; }
+.pr-card-off .pr-datos, .pr-card-off .pr-precios, .pr-card-off .pr-nota { opacity: .6; }
+.pr-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pr-titulo { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--text-1); }
+.pr-estado { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-3); }
+.pr-aviso { margin: 0; font-size: 12.5px; line-height: 1.5; padding: 8px 12px; border-radius: 10px; color: var(--text-2); background: var(--ink-soft, rgba(233,209,175,.12)); border: 1px solid var(--ink-line, rgba(233,209,175,.34)); }
+.pr-nota { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-4); }
+.pr-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 10px; margin: 0; }
+.pr-datos div { padding: 10px 12px; border-radius: 12px; background: var(--bg-2); min-width: 0; }
+.pr-datos dt { font-size: 10.5px; line-height: 1.35; letter-spacing: .1em; text-transform: uppercase; color: var(--text-4); overflow-wrap: anywhere; }
+.pr-datos dd { margin: 4px 0 0; font-size: 18px; font-weight: 500; color: var(--text-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pr-sub { font-size: 12px; font-weight: 400; color: var(--text-4); }
+.pr-precios { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pr-precios strong { font-weight: 500; color: var(--text-1); }
+.pr-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+</style>
+{{ estilos() }}
+{% endblock %}

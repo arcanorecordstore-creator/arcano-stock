@@ -62,7 +62,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.82"
+APP_VERSION = "6.83"
 import metrics
 import auth
 import mailer
@@ -8375,6 +8375,17 @@ def register_routes(app: Flask) -> None:
                .first())
         return row[0] if row else None
 
+    # Promos y regalos (v6.83): interruptores de Gestion -> Promos y regalos.
+    # Por defecto PRENDIDAS (asi estaba todo antes). Reglas de Facundo (6/12/2026):
+    # - mbox apagada: la Mystery Box no se ve ni se puede pedir (las ya pedidas siguen).
+    # - giftcards apagada: no se VENDEN; las ya compradas se siguen canjeando.
+    # - descuentos apagada: ningun codigo funciona en el checkout.
+    PROMO_CLAVES = {"mbox": "promo_mbox_activa", "giftcards": "promo_giftcards_activa",
+                    "descuentos": "promo_descuentos_activa"}
+
+    def promo_activa(clave):
+        return Setting.get(PROMO_CLAVES[clave], "1") != "0"
+
     def _public_context():
         """Contexto comun para todas las paginas publicas."""
         _fs = fire_sale_config()
@@ -8422,7 +8433,11 @@ def register_routes(app: Flask) -> None:
             "mbox_precios": MYSTERY_BOX_PRECIOS,
             "mbox_min": min(MYSTERY_BOX_PRECIOS.values()),
             "mbox_max": max(MYSTERY_BOX_PRECIOS.values()),
-            "mbox_disc_id": _mystery_box_id(),
+            "mbox_disc_id": _mystery_box_id() if promo_activa("mbox") else None,
+            # Promos y regalos: que se ve en la tienda
+            "promo_mbox": promo_activa("mbox"),
+            "promo_giftcards": promo_activa("giftcards"),
+            "promo_descuentos": promo_activa("descuentos"),
         }
 
     def _precio_a_cobrar(disc):
@@ -8909,6 +8924,9 @@ def register_routes(app: Flask) -> None:
     # ------------------------------------------------------------------
     @app.route("/gift-cards", methods=["GET", "POST"])
     def public_giftcards():
+        # Apagadas en Promos y regalos: no se venden (las ya compradas se canjean igual)
+        if not promo_activa("giftcards"):
+            return redirect(url_for("home"))
         ctx = _public_context()
         cli = Cliente.query.get(auth.cliente_actual_id()) if auth.cliente_actual_id() else None
         form = {"monto": str(GIFTCARD_MONTOS[1]), "nombre": (cli.nombre if cli else "") or "",
@@ -9127,6 +9145,9 @@ def register_routes(app: Flask) -> None:
             return jsonify({"ok": False, "es_descuento": False})
         marcas.append(ahora)
         _gc_validar_hits[ip] = marcas
+        if not promo_activa("descuentos"):
+            return jsonify({"ok": False, "es_descuento": True,
+                            "error": "Los códigos de descuento no están disponibles por ahora."})
         ids = [int(x) for x in str(data.get("ids") or "").split(",") if x.strip().isdigit()][:100]
         discos = [d for d in (Disc.query.filter(Disc.id.in_(ids)).all() if ids else []) if _vendible_web(d)]
         ok, msg, precios, total = _dc_calcular(dc, discos)
@@ -9414,6 +9435,8 @@ def register_routes(app: Flask) -> None:
         mystery_box = next((d for d in all_disponibles if getattr(d, "es_mystery_box", False)), None)
         if mystery_box is not None:
             all_disponibles = [d for d in all_disponibles if not getattr(d, "es_mystery_box", False)]
+            if not promo_activa("mbox"):   # apagada en Promos y regalos: no se fija
+                mystery_box = None
         discs = list(all_disponibles)
 
         # Diggear (ex modo scroll): un disco por pantalla, suena solo al llegar. Es solo
@@ -10031,6 +10054,9 @@ def register_routes(app: Flask) -> None:
         if (disc.estado not in ("Disponible", "Pre-order", "Encargo", "Reservado", "Vendido")
                 or disc.oculto_web):
             return render_template("public/not_found.html", **_public_context()), 404
+        # Mystery Box apagada en Promos y regalos: no se puede ver ni pedir
+        if getattr(disc, "es_mystery_box", False) and not promo_activa("mbox"):
+            return redirect(url_for("home"))
 
         # Embudo por disco (v6.19): registrar la visita (sin bots ni recargas)
         try:
@@ -10827,6 +10853,8 @@ def register_routes(app: Flask) -> None:
             errores = []
             if not ids and not hay_box:
                 errores.append("El carrito esta vacio.")
+            if hay_box and not promo_activa("mbox"):
+                errores.append("La Mystery Box no est&aacute; disponible por ahora. Sacala del carrito para seguir.")
             if box_intentada and box_precio is None:
                 errores.append("Eleg&iacute; una cantidad v&aacute;lida para la Mystery Box (2 a 5 discos).")
             if hay_box and not box_texto:
@@ -10919,7 +10947,11 @@ def register_routes(app: Flask) -> None:
             # descuento, NO es una gift card (no se pueden juntar: decision de Facundo).
             dc_obj = _dc_buscar(_gc_raw) if _gc_raw else None
             dc_eleg = set()
-            if dc_obj is not None:
+            if dc_obj is not None and not promo_activa("descuentos"):
+                # Apagados en Promos y regalos: el codigo existe pero hoy no vale
+                errores.append("Los c&oacute;digos de descuento no est&aacute;n disponibles por ahora.")
+                dc_obj = None
+            elif dc_obj is not None:
                 _dc_ok, _dc_msg, _dc_p, _ = _dc_calcular(dc_obj, disponibles)
                 if _dc_ok:
                     dc_eleg = set(_dc_p)
@@ -11336,6 +11368,8 @@ def register_routes(app: Flask) -> None:
         discs = (Disc.query.filter(Disc.estado.in_(list(_prio)), Disc.oculto_web.isnot(True))
                  .filter((Disc.precio_uyu > 0) | (Disc.es_mystery_box.is_(True)))
                  .order_by(Disc.id).all())
+        if not promo_activa("mbox"):
+            discs = [d for d in discs if not d.es_mystery_box]
         vistos = {}
         for d in discs:
             loc = url_for("public_disc", disc_id=d.id, _external=True)
@@ -12147,7 +12181,7 @@ def register_routes(app: Flask) -> None:
             "saldo": sum(g.saldo or 0 for g in gcs if g.estado == "activa"),
             "n_pendientes": sum(1 for g in gcs if g.estado == "pendiente"),
         }
-        return render_template("admin_giftcards.html", gcs=gcs, tot=tot)
+        return render_template("admin_giftcards.html", gcs=gcs, tot=tot, promo_on=promo_activa("giftcards"))
 
     @app.route("/admin/gift-cards/nueva", methods=["POST"])
     @auth.admin_required
@@ -12223,6 +12257,66 @@ def register_routes(app: Flask) -> None:
                      nota=(f.get("nota") or "").strip()[:200] or None)
         return datos, None
 
+    # ------------------------------------------------------------------
+    # Gestion -> Promos y regalos (v6.83): junta Mystery Box, gift cards y codigos
+    # de descuento, cada uno con su interruptor de prendido/apagado en la tienda.
+    # ------------------------------------------------------------------
+    @app.route("/admin/promos")
+    @auth.admin_required
+    def admin_promos():
+        # Mystery Box: la ficha (es un disco especial) + los pedidos que la incluyen
+        mbox = Disc.query.filter(Disc.es_mystery_box.is_(True)).first()
+        mbox_aviso = None
+        if mbox is None:
+            mbox_aviso = "No hay ficha de Mystery Box cargada: aunque est&eacute; prendida, no aparece en la tienda."
+        elif mbox.oculto_web:
+            mbox_aviso = "La ficha tiene prendido &laquo;NO mostrar en la web&raquo;: aunque est&eacute; prendida, no aparece."
+        elif mbox.estado != "Disponible":
+            mbox_aviso = f"La ficha est&aacute; en estado &laquo;{mbox.estado}&raquo;: para que aparezca tiene que estar Disponible."
+        _boxes = (db.session.query(Reserva.estado, db.func.count(ReservaItem.id))
+                  .join(ReservaItem, ReservaItem.reserva_id == Reserva.id)
+                  .filter(ReservaItem.mbox_cantidad.isnot(None))
+                  .group_by(Reserva.estado).all())
+        _bx = {e: n for e, n in _boxes}
+        mb = {"disc": mbox, "aviso": mbox_aviso, "precios": sorted(MYSTERY_BOX_PRECIOS.items()),
+              "pagadas": _bx.get("Pagada", 0), "pendientes": _bx.get("Pendiente", 0)}
+        # Gift cards
+        gcs = GiftCard.query.all()
+        gc = {"n_vendidas": sum(1 for g in gcs if g.fecha_activacion and g.estado != "anulada"),
+              "saldo": sum(g.saldo or 0 for g in gcs if g.estado == "activa"),
+              "n_con_saldo": sum(1 for g in gcs if g.se_puede_usar),
+              "n_pendientes": sum(1 for g in gcs if g.estado == "pendiente")}
+        # Codigos de descuento
+        dcs = CodigoDescuento.query.all()
+        _con_cod = (Reserva.query.filter(Reserva.descuento_codigo.isnot(None))
+                    .filter((Reserva.estado == "Pagada") | (Reserva.pagado.is_(True))).all())
+        dc = {"n": len(dcs), "n_prendidos": sum(1 for d in dcs if d.activo),
+              "ventas": len(_con_cod), "descontado": sum((r.descuento_uyu or 0) for r in _con_cod)}
+        estado = {k: promo_activa(k) for k in PROMO_CLAVES}
+        return render_template("admin_promos.html", mb=mb, gc=gc, dc=dc, estado=estado)
+
+    @app.route("/admin/promos/<clave>/interruptor", methods=["POST"])
+    @auth.admin_required
+    def admin_promos_toggle(clave):
+        if clave not in PROMO_CLAVES:
+            return redirect(url_for("admin_promos"))
+        prender = not promo_activa(clave)
+        Setting.set(PROMO_CLAVES[clave], "1" if prender else "0")
+        db.session.commit()
+        msj = {
+            ("mbox", True): "Mystery Box prendida: ya se ve y se puede pedir en la tienda.",
+            ("mbox", False): "Mystery Box apagada: ya no se ve en la tienda. Las que ya te pidieron siguen igual.",
+            ("giftcards", True): "Gift cards prendidas: ya se pueden comprar en la tienda.",
+            ("giftcards", False): "Gift cards apagadas: ya no se venden. Las que ya compraron se siguen pudiendo usar.",
+            ("descuentos", True): "C&oacute;digos de descuento prendidos: los c&oacute;digos activos vuelven a funcionar.",
+            ("descuentos", False): "C&oacute;digos de descuento apagados: ning&uacute;n c&oacute;digo funciona en el checkout.",
+        }[(clave, prender)]
+        flash(msj, "success")
+        volver = request.form.get("volver") or ""
+        if not (volver.startswith("/admin/") and "//" not in volver):
+            volver = url_for("admin_promos")
+        return redirect(volver)
+
     @app.route("/admin/descuentos", methods=["GET", "POST"])
     @auth.admin_required
     def admin_descuentos():
@@ -12253,7 +12347,7 @@ def register_routes(app: Flask) -> None:
                 est = ("off", "Sin usos")
             filas.append(dict(dc=dc, usos=usos, ventas=len(pagadas), estado=est,
                               descontado=sum((r.descuento_uyu or 0) for r in pagadas)))
-        return render_template("admin_descuentos.html", filas=filas)
+        return render_template("admin_descuentos.html", filas=filas, promo_on=promo_activa("descuentos"))
 
     @app.route("/admin/descuentos/<int:dc_id>", methods=["POST"])
     @auth.admin_required

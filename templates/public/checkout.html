@@ -66,7 +66,7 @@
         <div class="ck-pago">
             {# Gift card: se valida en vivo y descuenta del total (v6.74) #}
             <div class="ck-giftcard">
-                <label for="giftcard_codigo" class="ck-gc-label">&iquest;Ten&eacute;s un c&oacute;digo de descuento o una gift card?</label>
+                <label for="giftcard_codigo" class="ck-gc-label">{% if promo_descuentos %}&iquest;Ten&eacute;s un c&oacute;digo de descuento o una gift card?{% else %}&iquest;Ten&eacute;s una gift card?{% endif %}</label>
                 <div class="ck-gc-row">
                     <div class="form-field ck-gc-field">
                         <input type="text" id="giftcard_codigo" name="giftcard_codigo" value="{{ form.giftcard_codigo or '' }}" placeholder="Escrib&iacute; el c&oacute;digo ac&aacute;" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20">

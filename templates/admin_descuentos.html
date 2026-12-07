@@ -32,7 +32,9 @@
 </div>
 {% endmacro %}
 
+{% from "_promo_switch.html" import barra, estilos with context %}
 {% block content %}
+{{ barra('descuentos', promo_on, 'los c&oacute;digos de descuento'|safe, 'En la tienda: <strong>funcionan</strong> los c&oacute;digos prendidos.', 'En la tienda: <strong>ning&uacute;n c&oacute;digo funciona</strong>, aunque est&eacute; prendido en esta lista.') }}
 <div class="page-head">
     <div>
         <h1 class="page-title">C&oacute;digos de descuento</h1>
@@ -125,4 +127,5 @@
 .dca-edit summary { cursor: pointer; font-size: 12px; color: var(--text-3); }
 .dca-ayuda { margin-top: 10px; }
 </style>
+{{ estilos() }}
 {% endblock %}

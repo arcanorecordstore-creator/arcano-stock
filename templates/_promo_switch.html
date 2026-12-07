@@ -1,0 +1,52 @@
+{# Interruptor de Promos y regalos (v6.83). Uso:
+   {% from "_promo_switch.html" import interruptor, barra, estilos %}
+   - interruptor(clave, prendida, nombre): el boton prendida/apagada
+   - barra(clave, prendida, nombre, txt_on, txt_off): la tira de arriba de Gift cards / Codigos
+   - estilos(): el CSS (una vez por pagina) #}
+
+{% macro interruptor(clave, prendida, nombre, volver='') %}
+<form method="post" action="{{ url_for('admin_promos_toggle', clave=clave) }}" class="pr-switch-form">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    {% if volver %}<input type="hidden" name="volver" value="{{ volver }}">{% endif %}
+    <button type="submit" class="pr-switch {{ 'is-on' if prendida else 'is-off' }}" role="switch" aria-checked="{{ 'true' if prendida else 'false' }}"
+            aria-label="{{ 'Apagar' if prendida else 'Prender' }} {{ nombre }}" title="{{ 'Apagar' if prendida else 'Prender' }} {{ nombre }}">
+        <span class="pr-switch-txt">{{ 'Prendido' if prendida else 'Apagado' }}</span>
+        <span class="pr-switch-riel" aria-hidden="true"><span class="pr-switch-bola"></span></span>
+    </button>
+</form>
+{% endmacro %}
+
+{% macro barra(clave, prendida, nombre, txt_on, txt_off) %}
+<div class="pr-barra {{ '' if prendida else 'pr-barra-off' }}">
+    <a href="{{ url_for('admin_promos') }}" class="pr-volver">&larr; Promos y regalos</a>
+    <span class="pr-barra-txt">{{ (txt_on if prendida else txt_off)|safe }}</span>
+    {{ interruptor(clave, prendida, nombre, volver=request.path) }}
+</div>
+{% endmacro %}
+
+{% macro estilos() %}
+<style>
+.pr-switch-form { margin: 0; flex: none; }
+.pr-switch {
+    display: inline-flex; align-items: center; gap: 9px; cursor: pointer;
+    padding: 5px 6px 5px 12px; border-radius: 999px; font: inherit; font-size: 12px; font-weight: 500;
+    letter-spacing: .06em; text-transform: uppercase;
+    border: 1px solid var(--border-3); background: transparent; color: var(--text-3);
+    transition: opacity .15s ease, border-color .2s var(--ease, ease);
+}
+.pr-switch:active { opacity: .7; }
+.pr-switch:focus-visible { outline: 2px solid var(--ink, #E9D1AF); outline-offset: 2px; }
+.pr-switch-riel { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--bg-3); transition: background-color .2s var(--ease, ease); }
+.pr-switch-bola { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-4); transition: transform .2s var(--ease, ease), background-color .2s var(--ease, ease); }
+.pr-switch.is-on { border-color: var(--ink-line, rgba(233,209,175,.34)); color: var(--text-1); }
+.pr-switch.is-on .pr-switch-riel { background: var(--ink, #E9D1AF); }
+.pr-switch.is-on .pr-switch-bola { transform: translateX(14px); background: var(--ink-contrast, #2A2124); }
+.pr-barra { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin: 0 0 14px; padding: 8px 8px 8px 14px; border-radius: 999px; border: 1px solid var(--border-2); background: var(--bg-1); }
+.pr-barra-off { border-style: dashed; background: transparent; }
+.pr-volver { font-size: 12.5px; color: var(--text-3); text-decoration: none; white-space: nowrap; }
+.pr-volver:hover { color: var(--text-1); }
+.pr-barra-txt { flex: 1 1 220px; min-width: 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 600px) { .pr-barra { border-radius: 16px; } }
+@media (prefers-reduced-motion: reduce) { .pr-switch, .pr-switch-riel, .pr-switch-bola { transition: none; } }
+</style>
+{% endmacro %}

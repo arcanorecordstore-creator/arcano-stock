@@ -2,14 +2,16 @@
 
 {% block title %}Gift cards &middot; Arcano{% endblock %}
 
+{% from "_promo_switch.html" import barra, estilos with context %}
 {% block content %}
+{{ barra('giftcards', promo_on, 'las gift cards', 'En la tienda: <strong>se venden</strong>.', 'En la tienda: <strong>no se venden</strong>. Las ya compradas se siguen pudiendo usar.') }}
 <div class="page-head">
     <div>
         <h1 class="page-title">Gift cards</h1>
         <p class="page-sub">Las que se vendieron por la web o cargaste a mano. Cuentan como venta el d&iacute;a que se pagan; cuando se usan, la parte pagada con gift card se descuenta en caja y contabilidad (no se cuenta dos veces).</p>
     </div>
     <div class="page-actions">
-        <a href="{{ url_for('public_giftcards') }}" target="_blank" rel="noopener" class="btn btn-ghost">Ver en la tienda &#8599;</a>
+        {% if promo_on %}<a href="{{ url_for('public_giftcards') }}" target="_blank" rel="noopener" class="btn btn-ghost">Ver en la tienda &#8599;</a>{% endif %}
     </div>
 </div>
 
@@ -125,4 +127,5 @@
 .gca-movs summary { cursor: pointer; }
 .gca-movs ul { margin: 4px 0 0; padding-left: 16px; }
 </style>
+{{ estilos() }}
 {% endblock %}
