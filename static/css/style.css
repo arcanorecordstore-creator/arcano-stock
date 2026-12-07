@@ -13551,7 +13551,7 @@ html[data-theme="light"] .tl-dot { background: #3D3033; }
    Opcion A "Vitrina" elegida por Facundo. El primer cartel es el banner de la marca
    (tal cual estaba); el segundo, los discos en oferta. Se desliza con el dedo (scroll
    nativo con imán) y en la compu con flechas/puntos abajo, para no tapar nada.
-   No pasa solo (igual que los carruseles desde v3.17). */
+   Desde v6.87 pasa solo (3 s el primero, despues cada 5 s; ver el script en home.html). */
 .hb { position: relative; margin: 0 0 32px; --hb-h: 280px; --hb-r: 28px; }
 .hb-pista { display: flex; gap: 16px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
     scrollbar-width: none; border-radius: var(--hb-r); overscroll-behavior-x: contain; outline: none; }

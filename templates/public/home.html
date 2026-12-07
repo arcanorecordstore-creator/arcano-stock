@@ -55,7 +55,10 @@
 {# v6.84: banner deslizable. Primer cartel = el de la marca (igual que antes); despues,
    el de SALE si hay discos en oferta y (v6.85) el de gift cards si estan prendidas.
    Con un solo cartel queda quieto como siempre.
-   No pasa solo: cambia cuando la persona desliza o usa las flechas. #}
+   v6.87 (pedido de Facundo): pasa SOLO. A los 3 s de entrar va al segundo cartel (SALE)
+   y despues avanza cada 5 s, volviendo al primero al final. Se queda quieto mientras la
+   persona lo tiene con el mouse encima, el dedo apoyado o el foco de teclado, y con la
+   pestana del navegador en segundo plano. Si lo pasa a mano, el conteo vuelve a 5 s. #}
 {% set _n_slides = (1 if _hay_hero else 0) + (1 if banner_sale else 0) + (1 if banner_giftcards else 0) %}
 {% if _n_slides > 1 %}
 <div class="hb" data-hb>
@@ -82,10 +85,31 @@
         var paso = slides.length > 1 ? (slides[1].offsetLeft - slides[0].offsetLeft) : 1;
         return Math.max(0, Math.min(slides.length - 1, Math.round(pista.scrollLeft / (paso || 1))));
     }
+    var suave = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     function ir(n) {
         n = (n + slides.length) % slides.length;
-        pista.scrollTo({ left: slides[n].offsetLeft - slides[0].offsetLeft, behavior: 'smooth' });
+        pista.scrollTo({ left: slides[n].offsetLeft - slides[0].offsetLeft, behavior: suave ? 'smooth' : 'auto' });
     }
+    // Pase automatico: 3 s el primero, despues cada 5 s
+    var PRIMERO = 3000, CADA = 5000, reloj = null, quieto = false;
+    function programar(ms) { clearTimeout(reloj); reloj = setTimeout(avanzar, ms); }
+    function avanzar() {
+        if (!hb.isConnected) return;               // se navego a otra pagina (pjax): cortar
+        if (quieto || document.hidden) { programar(CADA); return; }
+        ir(actual() + 1);
+        programar(CADA);
+    }
+    programar(PRIMERO);
+    hb.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') quieto = true; });
+    hb.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { quieto = false; programar(CADA); } });
+    pista.addEventListener('touchstart', function () { quieto = true; }, { passive: true });
+    function soltar() { quieto = false; programar(CADA); }
+    pista.addEventListener('touchend', soltar, { passive: true });
+    pista.addEventListener('touchcancel', soltar, { passive: true });
+    hb.addEventListener('focusin', function (e) {
+        try { if (e.target.matches(':focus-visible')) quieto = true; } catch (x) {}
+    });
+    hb.addEventListener('focusout', function () { quieto = false; programar(CADA); });
     var t = null;
     pista.addEventListener('scroll', function () {
         if (t) cancelAnimationFrame(t);
@@ -103,10 +127,11 @@
         e.preventDefault();
         if (b.hasAttribute('data-hb-ir')) ir(parseInt(b.getAttribute('data-hb-ir'), 10));
         else ir(actual() + parseInt(b.getAttribute('data-hb-mover'), 10));
+        programar(CADA);
     });
     pista.addEventListener('keydown', function (e) {
-        if (e.key === 'ArrowRight') { e.preventDefault(); ir(actual() + 1); }
-        else if (e.key === 'ArrowLeft') { e.preventDefault(); ir(actual() - 1); }
+        if (e.key === 'ArrowRight') { e.preventDefault(); ir(actual() + 1); programar(CADA); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); ir(actual() - 1); programar(CADA); }
     });
 })();
 </script>
