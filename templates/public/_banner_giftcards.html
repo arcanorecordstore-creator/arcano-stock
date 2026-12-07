@@ -1,0 +1,19 @@
+{# Cartel de gift cards del banner de la portada (v6.85, opcion 1 elegida por Facundo).
+   Solo sale con las gift cards prendidas en Promos y regalos. La tarjeta es la misma
+   de la pagina de gift cards; los montos son los fijos de GIFTCARD_MONTOS. #}
+<a class="hb-slide hb-gc" href="{{ url_for('public_giftcards') }}" aria-label="Gift cards de Arcano: no vencen y llegan por mail en PDF">
+    <div class="hb-gc-txt">
+        <span class="hb-gc-eti">Regal&aacute; vinilos</span>
+        <strong class="hb-gc-titulo">Gift cards</strong>
+        <span class="hb-gc-sub">No vencen &middot; llegan por mail en PDF</span>
+        <span class="hb-gc-btn">Elegir gift card <span aria-hidden="true">&rarr;</span></span>
+    </div>
+    <div class="hb-gc-mazo" aria-hidden="true">
+        {% for m in banner_giftcards %}
+        <div class="hb-gc-card">
+            <div class="hb-gc-card-top"><img src="{{ url_for('static', filename='brand/logo-primary-blanco.png') }}" alt="" decoding="async"><span>Gift card</span></div>
+            <div class="hb-gc-card-monto">$ {{ '{:,.0f}'.format(m).replace(',', '.') }}</div>
+        </div>
+        {% endfor %}
+    </div>
+</a>

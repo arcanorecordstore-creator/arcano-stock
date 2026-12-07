@@ -53,14 +53,16 @@
 {% endset %}
 {% set _hay_hero = _hero_html|trim|length > 0 %}
 {# v6.84: banner deslizable. Primer cartel = el de la marca (igual que antes); despues,
-   el de SALE si hay discos en oferta. Con un solo cartel queda quieto como siempre.
+   el de SALE si hay discos en oferta y (v6.85) el de gift cards si estan prendidas.
+   Con un solo cartel queda quieto como siempre.
    No pasa solo: cambia cuando la persona desliza o usa las flechas. #}
-{% set _n_slides = (1 if _hay_hero else 0) + (1 if banner_sale else 0) %}
+{% set _n_slides = (1 if _hay_hero else 0) + (1 if banner_sale else 0) + (1 if banner_giftcards else 0) %}
 {% if _n_slides > 1 %}
 <div class="hb" data-hb>
     <div class="hb-pista" tabindex="0" aria-roledescription="carrusel" aria-label="Carteles de la portada">
-        <div class="hb-slide hb-marca">{{ _hero_html }}</div>
-        {% include "public/_banner_sale.html" %}
+        {% if _hay_hero %}<div class="hb-slide hb-marca">{{ _hero_html }}</div>{% endif %}
+        {% if banner_sale %}{% include "public/_banner_sale.html" %}{% endif %}
+        {% if banner_giftcards %}{% include "public/_banner_giftcards.html" %}{% endif %}
     </div>
     <div class="hb-control">
         <button type="button" class="hb-flecha" data-hb-mover="-1" aria-label="Cartel anterior">&#8249;</button>
@@ -112,6 +114,8 @@
 {{ _hero_html }}
 {% elif banner_sale %}
 <div class="hb hb-solo">{% include "public/_banner_sale.html" %}</div>
+{% elif banner_giftcards %}
+<div class="hb hb-solo">{% include "public/_banner_giftcards.html" %}</div>
 {% endif %}
 
 {# M8 - H1 siempre presente para SEO y accesibilidad cuando no hay hero con titulo #}

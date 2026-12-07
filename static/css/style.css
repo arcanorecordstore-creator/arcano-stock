@@ -13629,3 +13629,54 @@ html[data-theme="light"] .tl-dot { background: #3D3033; }
     .hb-sale-disco:nth-child(n+2) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .hb-punto::before { transition: none; } }
+
+/* ===== Cartel de gift cards del banner (v6.85, opcion 1 "oscura, dos tarjetas") =====
+   Marron oscuro (contrasta con el SALE beige de al lado) y la misma tarjeta de la
+   pagina de gift cards, en abanico. En el celular queda una sola tarjeta. */
+.hb-gc { background: #241C1E; color: #FFF7EC; display: flex; align-items: center; gap: 48px; padding: 0 56px 0 48px;
+    box-sizing: border-box; container-type: inline-size; cursor: pointer; }
+.hb-solo .hb-gc { flex: none; width: 100%; }
+.hb-gc:focus-visible { outline: 2px solid #E9D1AF; outline-offset: -4px; }
+.hb-gc-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.hb-gc-eti { font-size: 12px; font-weight: 500; letter-spacing: .16em; text-transform: uppercase; color: #E9D1AF; opacity: .8; }
+.hb-gc-titulo { font-size: 76px; font-weight: 700; line-height: .92; letter-spacing: -.03em; white-space: nowrap; }
+.hb-gc-sub { font-size: 17px; font-weight: 500; margin-top: 4px; color: #E9D1AF; }
+.hb-gc-btn { margin-top: 14px; background: #E9D1AF; color: #3D3033; border-radius: 999px; padding: 10px 20px; font-size: 14px; font-weight: 500;
+    white-space: nowrap; transition: opacity .2s ease; }
+.hb-gc:hover .hb-gc-btn { opacity: .86; }
+.hb-gc-mazo { position: relative; flex: 0 0 auto; width: 430px; height: 220px; }
+.hb-gc-card { position: absolute; width: 250px; aspect-ratio: 1.42 / 1; border-radius: 14px; padding: 16px 18px; box-sizing: border-box;
+    background: #3D3033; color: #FFF7EC; display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 22px 40px -18px rgba(0, 0, 0, .9), inset 0 0 0 1px rgba(233, 209, 175, .22); }
+.hb-gc-card::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 14%; background: #E9D1AF; }
+.hb-gc-card:first-child { left: 0; top: 26px; transform: rotate(-8deg); }
+.hb-gc-card:last-child { right: 0; left: auto; top: 4px; transform: rotate(5deg); }
+.hb-gc-card-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.hb-gc-card-top img { width: 78px; height: auto; }
+.hb-gc-card-top span { font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: #E9D1AF; }
+.hb-gc-card-monto { font-size: 32px; font-weight: 700; margin: auto 0 calc(14% + 4px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container (max-width: 1000px) { .hb-gc-mazo { width: 270px; } .hb-gc-card:first-child:not(:last-child) { display: none; } }
+@container (max-width: 820px) { .hb-gc-titulo { font-size: 60px; } }
+@media (max-width: 860px) { .hb-gc { gap: 28px; padding: 0 32px; } }
+@media (max-width: 600px) {
+    .hb-gc { gap: 10px; padding: 0 14px 0 18px; }
+    .hb-gc-eti { display: none; }
+    .hb-gc-titulo { font-size: 32px; }
+    .hb-gc-sub { font-size: 11px; margin-top: 2px; white-space: nowrap; }
+    .hb-gc-btn { margin-top: 8px; padding: 6px 12px; font-size: 12px; }
+    .hb-gc-mazo { width: 140px; height: 104px; }
+    .hb-gc-card { width: 132px; padding: 9px 10px; border-radius: 8px; }
+    .hb-gc-card:last-child { top: 8px; right: 2px; }
+    .hb-gc-card-top img { width: 44px; }
+    .hb-gc-card-top span { font-size: 6px; }
+    .hb-gc-card-monto { font-size: 17px; }
+}
+@media (max-width: 370px) {
+    .hb-gc-titulo { font-size: 28px; }
+    .hb-gc-sub { font-size: 10px; }
+    .hb-gc-mazo { width: 104px; }
+    .hb-gc-card { width: 100px; padding: 7px 8px; }
+    .hb-gc-card-top img { width: 36px; }
+    .hb-gc-card-top span { display: none; }
+    .hb-gc-card-monto { font-size: 14px; }
+}

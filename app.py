@@ -62,7 +62,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.84"
+APP_VERSION = "6.85"
 import metrics
 import auth
 import mailer
@@ -9898,6 +9898,8 @@ def register_routes(app: Flask) -> None:
             nuevos_ingresos=nuevos_ingresos,
             playlists=_playlists_home(all_disponibles),
             banner_sale=_banner_sale(all_disponibles),
+            # v6.85: cartel de gift cards (solo si estan prendidas en Promos y regalos)
+            banner_giftcards=(GIFTCARD_MONTOS[1:3] if promo_activa("giftcards") else None),
             diggear=_diggear_home(all_disponibles),
             preorders_carrusel=preorders_carrusel,
             tips_carrusel=tips_carrusel,
