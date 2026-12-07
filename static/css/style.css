@@ -13640,7 +13640,7 @@ html[data-theme="light"] .tl-dot { background: #3D3033; }
 .hb-gc-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .hb-gc-eti { font-size: 12px; font-weight: 500; letter-spacing: .16em; text-transform: uppercase; color: #E9D1AF; opacity: .8; }
 .hb-gc-titulo { font-size: 76px; font-weight: 700; line-height: .92; letter-spacing: -.03em; white-space: nowrap; }
-.hb-gc-sub { font-size: 17px; font-weight: 500; margin-top: 4px; color: #E9D1AF; }
+.hb-gc-sub { font-size: 17px; font-weight: 500; line-height: 1.3; margin-top: 4px; color: #E9D1AF; text-wrap: balance; }
 .hb-gc-btn { margin-top: 14px; background: #E9D1AF; color: #3D3033; border-radius: 999px; padding: 10px 20px; font-size: 14px; font-weight: 500;
     white-space: nowrap; transition: opacity .2s ease; }
 .hb-gc:hover .hb-gc-btn { opacity: .86; }
@@ -13662,7 +13662,7 @@ html[data-theme="light"] .tl-dot { background: #3D3033; }
     .hb-gc { gap: 10px; padding: 0 14px 0 18px; }
     .hb-gc-eti { display: none; }
     .hb-gc-titulo { font-size: 32px; }
-    .hb-gc-sub { font-size: 11px; margin-top: 2px; white-space: nowrap; }
+    .hb-gc-sub { font-size: 11px; line-height: 1.3; margin-top: 2px; }
     .hb-gc-btn { margin-top: 8px; padding: 6px 12px; font-size: 12px; }
     .hb-gc-mazo { width: 140px; height: 104px; }
     .hb-gc-card { width: 132px; padding: 9px 10px; border-radius: 8px; }
