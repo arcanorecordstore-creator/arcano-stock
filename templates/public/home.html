@@ -26,6 +26,7 @@
 {% set hero_h = hero_title %}
 {% set hero_sub = hero_subtitle or tagline %}
 
+{% set _hero_html %}
 {% if banner_video_url %}
 <section class="public-hero public-hero-with-banner public-hero-video">
     <video class="public-hero-video-bg" autoplay muted loop playsinline{% if banner_url %} poster="{{ banner_url }}"{% endif %}>
@@ -48,6 +49,69 @@
     {% if hero_h %}<h1 class="public-hero-title">{{ hero_h }}</h1>{% endif %}
     {% if hero_sub %}<p class="public-hero-tagline">{{ hero_sub }}</p>{% endif %}
 </section>
+{% endif %}
+{% endset %}
+{% set _hay_hero = _hero_html|trim|length > 0 %}
+{# v6.84: banner deslizable. Primer cartel = el de la marca (igual que antes); despues,
+   el de SALE si hay discos en oferta. Con un solo cartel queda quieto como siempre.
+   No pasa solo: cambia cuando la persona desliza o usa las flechas. #}
+{% set _n_slides = (1 if _hay_hero else 0) + (1 if banner_sale else 0) %}
+{% if _n_slides > 1 %}
+<div class="hb" data-hb>
+    <div class="hb-pista" tabindex="0" aria-roledescription="carrusel" aria-label="Carteles de la portada">
+        <div class="hb-slide hb-marca">{{ _hero_html }}</div>
+        {% include "public/_banner_sale.html" %}
+    </div>
+    <div class="hb-control">
+        <button type="button" class="hb-flecha" data-hb-mover="-1" aria-label="Cartel anterior">&#8249;</button>
+        <div class="hb-puntos">{% for _i in range(_n_slides) %}<button type="button" class="hb-punto{% if loop.first %} on{% endif %}" data-hb-ir="{{ loop.index0 }}" aria-label="Cartel {{ loop.index }}"></button>{% endfor %}</div>
+        <button type="button" class="hb-flecha" data-hb-mover="1" aria-label="Cartel siguiente">&#8250;</button>
+    </div>
+</div>
+<script>
+(function () {
+    var hb = document.querySelector('[data-hb]');
+    if (!hb || hb._hbInit) return;
+    hb._hbInit = true;
+    var pista = hb.querySelector('.hb-pista');
+    var slides = hb.querySelectorAll('.hb-slide');
+    var puntos = hb.querySelectorAll('.hb-punto');
+    function actual() {
+        var paso = slides.length > 1 ? (slides[1].offsetLeft - slides[0].offsetLeft) : 1;
+        return Math.max(0, Math.min(slides.length - 1, Math.round(pista.scrollLeft / (paso || 1))));
+    }
+    function ir(n) {
+        n = (n + slides.length) % slides.length;
+        pista.scrollTo({ left: slides[n].offsetLeft - slides[0].offsetLeft, behavior: 'smooth' });
+    }
+    var t = null;
+    pista.addEventListener('scroll', function () {
+        if (t) cancelAnimationFrame(t);
+        t = requestAnimationFrame(function () {
+            var n = actual();
+            for (var i = 0; i < puntos.length; i++) {
+                puntos[i].classList.toggle('on', i === n);
+                puntos[i].setAttribute('aria-current', i === n ? 'true' : 'false');
+            }
+        });
+    }, { passive: true });
+    hb.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-hb-mover], [data-hb-ir]');
+        if (!b) return;
+        e.preventDefault();
+        if (b.hasAttribute('data-hb-ir')) ir(parseInt(b.getAttribute('data-hb-ir'), 10));
+        else ir(actual() + parseInt(b.getAttribute('data-hb-mover'), 10));
+    });
+    pista.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight') { e.preventDefault(); ir(actual() + 1); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); ir(actual() - 1); }
+    });
+})();
+</script>
+{% elif _hay_hero %}
+{{ _hero_html }}
+{% elif banner_sale %}
+<div class="hb hb-solo">{% include "public/_banner_sale.html" %}</div>
 {% endif %}
 
 {# M8 - H1 siempre presente para SEO y accesibilidad cuando no hay hero con titulo #}

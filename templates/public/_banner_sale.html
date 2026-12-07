@@ -1,0 +1,22 @@
+{# Cartel SALE del banner de la portada (v6.84, opcion A "Vitrina").
+   banner_sale lo arma _banner_sale() en app.py: los discos del filtro ?sale=1, por
+   mayor descuento. A proposito NO dice cuantos discos hay en oferta. #}
+<a class="hb-slide hb-sale" href="{{ banner_sale.url }}" aria-label="Ver los discos en SALE, hasta {{ banner_sale.max }}% de descuento">
+    <div class="hb-sale-txt">
+        <span class="hb-sale-eti">Ofertas en la tienda</span>
+        <strong class="hb-sale-titulo">SALE</strong>
+        <span class="hb-sale-sub">Hasta &minus;{{ banner_sale.max }}%</span>
+        <span class="hb-sale-btn">Ver ofertas <span aria-hidden="true">&rarr;</span></span>
+    </div>
+    <div class="hb-sale-tapas" aria-hidden="true">
+        {% for d in banner_sale.discos %}
+        <figure class="hb-sale-disco">
+            <span class="hb-sale-tapa">
+                {% if d.cover_local %}<img src="{{ url_for('serve_cover', filename=d.cover_local) }}" alt="" decoding="async">{% else %}<img src="{{ d.cover_url }}" alt="" decoding="async">{% endif %}
+                <span class="hb-sale-pct">&minus;{{ d.descuento_pct }}%</span>
+            </span>
+            <figcaption><s>$ {{ '{:,.0f}'.format(d.precio_uyu).replace(',', '.') }}</s> <b>$ {{ '{:,.0f}'.format(d.precio_mostrar).replace(',', '.') }}</b></figcaption>
+        </figure>
+        {% endfor %}
+    </div>
+</a>

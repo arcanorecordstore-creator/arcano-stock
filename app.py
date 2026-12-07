@@ -62,7 +62,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.83"
+APP_VERSION = "6.84"
 import metrics
 import auth
 import mailer
@@ -9241,6 +9241,20 @@ def register_routes(app: Flask) -> None:
         ]
         return Response("\n".join(lines), mimetype="text/plain")
 
+    def _banner_sale(discos):
+        """Cartel SALE del banner deslizable de la portada (v6.84, opcion A de Facundo).
+        Los mismos discos que el filtro ?sale=1 (en oferta y no agotados), ordenados por
+        mayor descuento; se muestran hasta 5 con tapa. Sin ofertas -> None (no hay cartel).
+        No dice cuantos discos hay en SALE (pedido de Facundo)."""
+        sale = [d for d in discos if d.en_oferta and not d.esta_agotado
+                and not getattr(d, "es_mystery_box", False)]
+        if not sale:
+            return None
+        sale.sort(key=lambda d: (-d.descuento_pct, d.precio_mostrar or 0))
+        con_tapa = [d for d in sale if d.cover_local or d.cover_url][:5]
+        return {"discos": con_tapa, "max": max(d.descuento_pct for d in sale),
+                "url": url_for("home", sale="1") + "#catalogo"}
+
     def _playlists_home(discos):
         """Tarjetas de playlists de la home (estilo Wax Merchant): cada una abre el modo
         scroll con su lista y lleva de tapa un mosaico con 4 tapas de esa lista."""
@@ -9883,6 +9897,7 @@ def register_routes(app: Flask) -> None:
             destacados=destacados,
             nuevos_ingresos=nuevos_ingresos,
             playlists=_playlists_home(all_disponibles),
+            banner_sale=_banner_sale(all_disponibles),
             diggear=_diggear_home(all_disponibles),
             preorders_carrusel=preorders_carrusel,
             tips_carrusel=tips_carrusel,

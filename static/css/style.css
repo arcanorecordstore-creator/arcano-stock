@@ -13546,3 +13546,86 @@ html[data-theme="light"] .tl-dot { background: #3D3033; }
     .tl-title { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { .tl-label.is-playing .tl-eq i { animation: none !important; transform: scaleY(.7); } }
+
+/* ===== Banner deslizable de la portada + cartel SALE (v6.84) =====
+   Opcion A "Vitrina" elegida por Facundo. El primer cartel es el banner de la marca
+   (tal cual estaba); el segundo, los discos en oferta. Se desliza con el dedo (scroll
+   nativo con imán) y en la compu con flechas/puntos abajo, para no tapar nada.
+   No pasa solo (igual que los carruseles desde v3.17). */
+.hb { position: relative; margin: 0 0 32px; --hb-h: 280px; --hb-r: 28px; }
+.hb-pista { display: flex; gap: 16px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+    scrollbar-width: none; border-radius: var(--hb-r); overscroll-behavior-x: contain; outline: none; }
+.hb-pista::-webkit-scrollbar { display: none; }
+.hb-pista:focus-visible { box-shadow: 0 0 0 2px var(--text-1); }
+.hb-slide { flex: 0 0 100%; min-width: 0; height: var(--hb-h); scroll-snap-align: start; scroll-snap-stop: always;
+    border-radius: var(--hb-r); overflow: hidden; position: relative; display: block; text-decoration: none; color: inherit; }
+.hb-marca > .public-hero { margin: 0 !important; height: 100%; min-height: 0 !important; aspect-ratio: auto !important; border-radius: inherit !important; }
+.hb-marca > .public-hero .public-hero-overlay { min-height: 0; height: 100%; }
+.hb-control { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 12px; }
+.hb-puntos { display: flex; align-items: center; gap: 4px; }
+.hb-punto { width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.hb-punto::before { content: ""; width: 8px; height: 8px; border-radius: 999px; background: rgba(233, 209, 175, .32); transition: width .3s ease, background-color .3s ease; }
+.hb-punto.on { width: 38px; }
+.hb-punto.on::before { width: 26px; background: #E9D1AF; }
+[data-theme="light"] .hb-punto::before { background: rgba(61, 48, 51, .25); }
+[data-theme="light"] .hb-punto.on::before { background: #3D3033; }
+.hb-punto:focus-visible, .hb-flecha:focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; border-radius: 999px; }
+.hb-flecha { width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(233, 209, 175, .35); background: rgba(42, 33, 36, .72);
+    color: #E9D1AF; font: 400 20px/1 inherit; display: grid; place-items: center; cursor: pointer; padding: 0 0 2px; transition: opacity .2s ease; }
+.hb-flecha:hover { opacity: .8; }
+[data-theme="light"] .hb-flecha { background: #FFF7EC; color: #3D3033; border-color: rgba(61, 48, 51, .3); }
+
+/* Cartel SALE: beige de la marca (el mismo del bloque "Discos en SALE" de Diggear) */
+.hb-sale { background: #E9D1AF; color: #3D3033; display: flex; align-items: center; gap: 48px; padding: 0 48px;
+    box-sizing: border-box; container-type: inline-size; cursor: pointer; }
+.hb-solo .hb-sale { flex: none; width: 100%; }
+.hb-sale:focus-visible { outline: 2px solid var(--text-1); outline-offset: -4px; }
+.hb-sale-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.hb-sale-eti { font-size: 12px; font-weight: 500; letter-spacing: .16em; text-transform: uppercase; opacity: .72; }
+.hb-sale-titulo { font-size: 88px; font-weight: 700; line-height: .9; letter-spacing: -.03em; }
+.hb-sale-sub { font-size: 17px; font-weight: 500; margin-top: 4px; white-space: nowrap; }
+.hb-sale-btn { margin-top: 14px; background: #3D3033; color: #E9D1AF; border-radius: 999px; padding: 10px 20px; font-size: 14px; font-weight: 500;
+    white-space: nowrap; transition: opacity .2s ease; }
+.hb-sale:hover .hb-sale-btn { opacity: .86; }
+.hb-sale-tapas { display: flex; gap: 16px; flex: 0 0 auto; }
+.hb-sale-disco { margin: 0; width: 150px; }
+.hb-sale-tapa { display: block; position: relative; }
+.hb-sale-tapa img { width: 150px; height: 150px; object-fit: cover; border-radius: 10px; display: block; background: rgba(61, 48, 51, .12);
+    box-shadow: 0 10px 22px -10px rgba(42, 33, 36, .55); }
+.hb-sale-pct { position: absolute; top: 8px; left: 8px; background: #3D3033; color: #FFF7EC; font-size: 12px; font-weight: 500;
+    padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.hb-sale-disco figcaption { margin-top: 8px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hb-sale-disco figcaption s { opacity: .55; font-size: 12px; }
+.hb-sale-disco figcaption b { font-weight: 700; }
+/* Menos ancho -> menos tapas (nunca se aprietan ni se cortan) */
+@container (max-width: 1180px) { .hb-sale-disco:nth-child(n+5) { display: none; } }
+@container (max-width: 1000px) { .hb-sale-disco:nth-child(n+4) { display: none; } }
+@container (max-width: 820px) { .hb-sale-disco:nth-child(n+3) { display: none; } .hb-sale-titulo { font-size: 72px; } }
+@media (max-width: 860px) {
+    .hb-sale { gap: 28px; padding: 0 32px; }
+}
+
+/* Celular: mismo alto que tenia el banner (proporcion 16:6) */
+@media (max-width: 600px) {
+    .hb { --hb-r: 20px; margin-bottom: 24px; }
+    .hb-pista { gap: 10px; }
+    .hb-slide { height: auto; aspect-ratio: 16 / 6; }
+    .hb-control { margin-top: 8px; gap: 0; }
+    .hb-flecha { display: none; }
+    .hb-sale { gap: 12px; padding: 0 14px 0 18px; }
+    .hb-sale-eti { display: none; }
+    .hb-sale-titulo { font-size: 40px; }
+    .hb-sale-sub { font-size: 12px; margin-top: 2px; }
+    .hb-sale-btn { margin-top: 8px; padding: 6px 12px; font-size: 12px; }
+    .hb-sale-tapas { gap: 8px; }
+    .hb-sale-disco { width: 78px; }
+    .hb-sale-tapa img { width: 78px; height: 78px; border-radius: 7px; }
+    .hb-sale-disco:nth-child(n+3) { display: none; }
+    .hb-sale-pct { top: 4px; left: 4px; font-size: 10px; padding: 2px 6px; }
+    .hb-sale-disco figcaption { margin-top: 5px; font-size: 12px; }
+    .hb-sale-disco figcaption s { display: none; }
+}
+@media (max-width: 350px) {
+    .hb-sale-disco:nth-child(n+2) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .hb-punto::before { transition: none; } }
