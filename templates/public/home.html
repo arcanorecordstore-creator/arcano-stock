@@ -55,7 +55,7 @@
 {# v6.84: banner deslizable. Primer cartel = el de la marca (igual que antes); despues,
    el de SALE si hay discos en oferta y (v6.85) el de gift cards si estan prendidas.
    Con un solo cartel queda quieto como siempre.
-   v6.87 (pedido de Facundo): pasa SOLO. A los 3 s de entrar va al segundo cartel (SALE)
+   v6.87 (pedido de Facundo): pasa SOLO. A los 1,5 s (v6.88; antes 3 s) de entrar va al segundo cartel (SALE)
    y despues avanza cada 5 s, volviendo al primero al final. Se queda quieto mientras la
    persona lo tiene con el mouse encima, el dedo apoyado o el foco de teclado, y con la
    pestana del navegador en segundo plano. Si lo pasa a mano, el conteo vuelve a 5 s. #}
@@ -90,8 +90,8 @@
         n = (n + slides.length) % slides.length;
         pista.scrollTo({ left: slides[n].offsetLeft - slides[0].offsetLeft, behavior: suave ? 'smooth' : 'auto' });
     }
-    // Pase automatico: 3 s el primero, despues cada 5 s
-    var PRIMERO = 3000, CADA = 5000, reloj = null, quieto = false;
+    // Pase automatico: 1,5 s el primero (v6.88), despues cada 5 s
+    var PRIMERO = 1500, CADA = 5000, reloj = null, quieto = false;
     function programar(ms) { clearTimeout(reloj); reloj = setTimeout(avanzar, ms); }
     function avanzar() {
         if (!hb.isConnected) return;               // se navego a otra pagina (pjax): cortar
