@@ -69,6 +69,8 @@ ORIGENES = {
     'caja_saldo_inicial': 'Saldo inicial de caja', 'caja_cuadrar': 'Caja cuadrada',
     'caja_marcar_aporte': 'Aporte de capital', 'caja_adelantar_mp': 'Adelanto de Mercado Pago',
     'caja_saldar_adelanto': 'Adelanto de Mercado Pago saldado',
+    'caja_transferir_mp': 'Transferencia de Mercado Pago a la caja',
+    'caja_deshacer_transferencia_mp': 'Transferencia de Mercado Pago deshecha',
     # Historial / sistema
     'admin_historial_recuperar': 'Recuperación desde el Historial',
     'admin_deshacer': 'Deshacer (Ctrl+Z)',
@@ -105,12 +107,13 @@ TIPOS = {
     'status_history': ('disco', 'Historial de estado'), 'cliente_favoritos': ('cliente', 'Favorito'),
     'play_events': ('disco', 'Escucha'), 'archived_records': ('sistema', 'Archivado'),
     'gift_cards': ('caja', 'Gift card'), 'gift_card_movimientos': ('caja', 'Movimiento de gift card'),
+    'mp_pases': ('caja', 'Plata de Mercado Pago que pasó a la caja'),
 }
 # Filas "de apoyo": se cuentan pero no se listan (ya se ven en el cambio principal).
 SECUNDARIAS = {'status_history', 'play_events', 'cliente_favoritos', 'archived_records', 'gift_card_movimientos'}
 # Orden para elegir el cambio principal de la operacion (el del titulo).
 PRIORIDAD = ['reservas', 'discs', 'clientes', 'pedidos', 'egresos', 'egresos_recurrentes',
-             'gift_cards', 'movimientos_caja', 'reserva_items', 'tracks', 'disc_images',
+             'gift_cards', 'movimientos_caja', 'mp_pases', 'reserva_items', 'tracks', 'disc_images',
              'status_history', 'cliente_favoritos', 'play_events', 'archived_records']
 
 # --- Nombres de los campos -------------------------------------------------------
@@ -219,6 +222,8 @@ def _nombre(tabla, fila, discos):
         extra = {'tracks': f.get('titulo') or 'track', 'disc_images': 'foto',
                  'status_history': f.get('estado') or 'estado'}.get(tabla, '')
         return f'{extra} de {disco}' if disco and extra else (disco or extra or tabla)
+    if tabla == 'mp_pases':
+        return f'{f.get("concepto") or "Mercado Pago"} ({_fmt("monto_uyu", f.get("monto"))})'
     if tabla == 'gift_cards':
         return f.get('codigo') or f'#{f.get("id")}'
     return f'#{f.get("id")}'

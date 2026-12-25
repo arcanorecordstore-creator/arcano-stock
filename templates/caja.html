@@ -27,7 +27,7 @@
             <div class="caja-chip-pop caja-hero-pop" hidden>
                 <div class="caja-chip-pop-tit">Cómo se calcula</div>
                 <div class="caja-chip-pop-row"><span>Saldo (todo lo que hay)</span><span>$ {{ fmt_uyu(resumen.saldo_actual) }}</span></div>
-                {% if resumen.mp_pendiente > 0 %}<div class="caja-chip-pop-row"><span>&minus; Retenido en Mercado Pago</span><span>$ {{ fmt_uyu(resumen.mp_pendiente) }}</span></div>{% endif %}
+                {% if resumen.mp_pendiente > 0 %}<div class="caja-chip-pop-row"><span>&minus; Todav&iacute;a en Mercado Pago</span><span>$ {{ fmt_uyu(resumen.mp_pendiente) }}</span></div>{% endif %}
                 <div class="caja-chip-pop-row total"><span>Plata en la mano</span><span>$ {{ fmt_uyu(resumen.disponible) }}</span></div>
             </div>
         </span>
@@ -94,19 +94,47 @@
 </section>
 
 <!-- ============================================================
-     Retenido en Mercado Pago (paga a ~30 días) + adelanto
+     En Mercado Pago: transferir a la caja / adelantar
      ============================================================ -->
 <section class="caja-liquidez">
     <div class="caja-liq-card mp">
         <span class="caja-liq-label">En Mercado Pago (sin adelantar)</span>
         <span class="caja-liq-val">$ {{ fmt_uyu(resumen.por_adelantar) }}</span>
-        <span class="caja-liq-foot">Ventas por MP que MP todav&iacute;a no liber&oacute; y que vos <strong>no adelantaste</strong>. Lo que ya adelantaste es tuyo y lo ves abajo en &laquo;Adelantos a recuperar&raquo;.</span>
+        <span class="caja-liq-foot">Lo que cobraste por MP y todav&iacute;a <strong>no pasaste a la cuenta de Arcano</strong> ni adelantaste. Queda ac&aacute; hasta que toques &laquo;Transferir a la caja&raquo;.</span>
         {% if resumen.por_adelantar > 0 %}
+        <details class="caja-transferir">
+            <summary class="btn btn-primary btn-sm">Transferir a la caja</summary>
+            <form method="post" action="{{ url_for('caja_transferir_mp') }}" class="caja-cuadrar-form"
+                  onsubmit="this.querySelector('button').disabled = true">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="en_mp" value="{{ '%.2f'|format(resumen.por_adelantar) }}">
+                <label class="caja-cuadrar-lbl" for="caja-transferir-monto">&iquest;Cu&aacute;nto mandaste de Mercado Pago a la cuenta?</label>
+                <div class="caja-cuadrar-row">
+                    <span class="caja-cuadrar-cur">$</span>
+                    <input type="text" id="caja-transferir-monto" name="monto" inputmode="decimal" autocomplete="off"
+                           value="{{ fmt_uyu(resumen.por_adelantar) }}" class="caja-cuadrar-input" required>
+                    <button type="submit" class="btn btn-primary btn-sm">Confirmar</button>
+                </div>
+            </form>
+        </details>
+        <span class="caja-field-hint">Cuando MP ya liber&oacute; la plata y la mandaste a la cuenta de Arcano.</span>
         <form method="post" action="{{ url_for('caja_adelantar_mp') }}" class="caja-adelantar-form">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-primary btn-sm">Adelantar $ {{ fmt_uyu(resumen.por_adelantar) }} con mi plata</button>
             <span class="caja-field-hint">Ponés tu plata ahora para tener la liquidez; la recuperás cuando MP pague.</span>
         </form>
+        {% endif %}
+        {% if resumen.mp_transferencias %}
+        <div class="caja-transferidas">
+            <span class="caja-liq-foot">&Uacute;ltimas transferencias a la caja</span>
+            {% for t in resumen.mp_transferencias %}
+            <form method="post" action="{{ url_for('caja_deshacer_transferencia_mp', lote=t.lote) }}" class="caja-transferida">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <span><strong>$ {{ fmt_uyu(t.monto) }}</strong> &middot; {{ t.fecha.strftime('%d/%m/%y') }}</span>
+                <button type="submit" class="btn btn-ghost btn-sm">Deshacer</button>
+            </form>
+            {% endfor %}
+        </div>
         {% endif %}
     </div>
     <div class="caja-liq-card stock">

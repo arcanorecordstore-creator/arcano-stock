@@ -10691,6 +10691,12 @@ img.img-loaded { opacity: 1; transition: opacity 0.35s ease; }
 }
 .caja-liq-card.stock { border-left-color: #eda100; }
 .caja-liq-card.stock .caja-liq-val { color: #e0a52a; }
+.caja-transferir { margin-top: 12px; }
+.caja-transferir > summary { display: inline-flex; width: fit-content; list-style: none; cursor: pointer; }
+.caja-transferir > summary::-webkit-details-marker { display: none; }
+.caja-transferir .caja-cuadrar-form { margin-top: 10px; }
+.caja-transferidas { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-1, #2a2a2a); display: flex; flex-direction: column; gap: 6px; }
+.caja-transferida { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--text-2, #ccc); }
 .caja-adelantar-form { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 
 /* Recordatorio de adelantos de MP a recuperar */

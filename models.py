@@ -1802,6 +1802,30 @@ class MovimientoCaja(db.Model):
         return f"<MovimientoCaja {self.tipo} {self.monto_uyu} ({self.origen})>"
 
 
+class MpPase(db.Model):
+    """Plata de una venta por Mercado Pago que YA paso a la caja (v6.89).
+
+    La plata cobrada por MP queda "En Mercado Pago" hasta que hay un pase que la cubra:
+      - tipo 'transferencia': Facundo la mando de MP a la cuenta de Arcano.
+      - tipo 'adelanto': la adelanto con su plata (lote = 'a<id del movimiento>').
+    No es un movimiento de plata: no suma ni resta en la caja, solo dice DONDE esta.
+
+    Va atado al disco/envio/gift card (`clave`, ej. 'disc:41') y no al movimiento de
+    caja, porque la sincronizacion borra y vuelve a crear los movimientos (ej. la sena
+    de un disco que pasa a Vendido).
+    """
+    __tablename__ = "mp_pases"
+
+    id = db.Column(db.Integer, primary_key=True)
+    clave = db.Column(db.String(40), nullable=False, index=True)
+    monto = db.Column(db.Float, nullable=False, default=0.0)
+    tipo = db.Column(db.String(20), nullable=False)       # transferencia / adelanto
+    lote = db.Column(db.String(40), nullable=False, index=True)  # agrupa lo de un mismo toque
+    concepto = db.Column(db.String(300), nullable=True)
+    fecha = db.Column(db.Date, nullable=False)
+    creado = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 # Proveedores de pedidos
 PROVEEDORES_PEDIDO = ["Deejay.de", "Viaje", "Otro"]
 

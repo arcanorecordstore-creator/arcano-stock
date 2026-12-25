@@ -62,7 +62,7 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.88"
+APP_VERSION = "6.89"
 import metrics
 import auth
 import mailer
@@ -821,6 +821,12 @@ self.addEventListener('notificationclick', function(e){
     _backfill_ventas_sin_cliente(app)
     app.enviar_push = _enviar_push
     register_routes(app)
+    # Fija desde cuando la plata de Mercado Pago espera la transferencia (solo la 1ra vez).
+    try:
+        with app.app_context():
+            app.mp_iniciar()
+    except Exception as _e:
+        print(f"Caja: no se pudo fijar el corte de Mercado Pago ({_e})")
     # Direcciones de las fichas: no pueden pisar ninguna ruta de la app
     try:
         import models as _mdl
@@ -5857,11 +5863,145 @@ def register_routes(app: Flask) -> None:
         from sqlalchemy.orm.exc import StaleDataError
         for _intento in range(2):
             try:
-                return _sincronizar_caja_una_vez()
+                _res = _sincronizar_caja_una_vez()
+                _mp_iniciar()   # despues de traer las ventas: la 1ra vez reparte los adelantos
+                _limpiar_mp_pases()
+                return _res
             except (OperationalError, StaleDataError):
                 db.session.rollback()
                 if _intento:
                     raise
+
+    # ---- PLATA EN MERCADO PAGO (v6.89, opcion A elegida por Facundo) ----
+    # Lo cobrado por MP queda "En Mercado Pago" hasta que Facundo toca "Transferir a la
+    # caja" (o lo adelanta con su plata). Antes pasaba solo a los 30 dias de la venta.
+    # 'mp_corte' = fecha hasta la cual ya habia pasado solo cuando se activo esto: esas
+    # ventas quedan en la caja, como estaban.
+    def _mp_clave(m):
+        if m.origen in ("venta", "sena", "sena_resto") and m.origen_id:
+            return f"disc:{m.origen_id}"
+        if m.origen in ("envio", "giftcard") and m.origen_id:
+            return f"{m.origen}:{m.origen_id}"
+        return f"mov:{m.id}"
+
+    def _mp_cobrado(movs, corte):
+        """Lo cobrado por MP despues de `corte`, por disco/envio/gift card, del mas viejo
+        al mas nuevo: {clave: {"monto", "concepto"}}. Ya descuenta lo que se pago con gift
+        card (la venta figura por el precio entero, pero MP solo cobro el resto)."""
+        from models import Reserva
+        cob = {}
+        for m in sorted((x for x in movs if x.fecha and x.fecha > corte),
+                        key=lambda x: (x.fecha, x.id)):
+            if m.tipo == "ingreso" and not m.es_aporte and m.metodo == "mercadopago":
+                c = cob.setdefault(_mp_clave(m), {"monto": 0.0, "concepto": m.concepto or ""})
+                c["monto"] += (m.monto_uyu or 0)
+        for m in movs:
+            if not (m.origen == "giftcard_uso" and m.metodo == "mercadopago"
+                    and m.fecha and m.fecha > corte):
+                continue
+            resta = m.monto_uyu or 0
+            r = db.session.get(Reserva, m.origen_id) if m.origen_id else None
+            if r is None:
+                continue
+            for k in [f"disc:{i.disc_id}" for i in r.items_efectivos if i.disc_id] + [f"envio:{r.id}"]:
+                if resta > 0 and k in cob:
+                    x = min(resta, cob[k]["monto"])
+                    cob[k]["monto"] -= x
+                    resta -= x
+        return cob
+
+    def _mp_iniciar(movs=None):
+        """La PRIMERA vez fija el corte y reparte los adelantos de los ultimos 30 dias
+        entre las ventas que cubrian, asi "En Mercado Pago" arranca en el mismo numero
+        que mostraba hasta ese momento. Despues no hace nada. Devuelve el corte."""
+        from datetime import date as _date, timedelta as _td
+        from sqlalchemy.exc import IntegrityError, OperationalError
+        from models import MovimientoCaja, MpPase
+        fila = db.session.get(Setting, "mp_corte")
+        if fila is not None:
+            return _date.fromisoformat(fila.value)
+        corte = today_uy() - _td(days=30)
+        movs = movs if movs is not None else MovimientoCaja.query.all()
+        cob = _mp_cobrado(movs, corte)
+        falta = {k: v["monto"] for k, v in cob.items()}
+        db.session.add(Setting(key="mp_corte", value=corte.isoformat()))
+        for a in sorted((m for m in movs if (m.adelanto_mp or "") and m.fecha and m.fecha > corte),
+                        key=lambda x: (x.fecha, x.id)):
+            resta = a.monto_uyu or 0
+            for k in falta:
+                x = round(min(resta, falta[k]), 2)
+                if x > 0:
+                    db.session.add(MpPase(clave=k, monto=x, tipo="adelanto", lote=f"a{a.id}",
+                                          concepto=cob[k]["concepto"], fecha=a.fecha))
+                    falta[k] -= x
+                    resta -= x
+        try:
+            db.session.commit()
+        except (IntegrityError, OperationalError):
+            db.session.rollback()   # el otro proceso del servidor lo hizo primero
+            fila = db.session.get(Setting, "mp_corte")
+            if fila is None:
+                raise
+            return _date.fromisoformat(fila.value)
+        return corte
+
+    def _mp_iniciar_al_arrancar():
+        if db.session.get(Setting, "mp_corte") is None:
+            _sincronizar_caja()
+    app.mp_iniciar = _mp_iniciar_al_arrancar
+
+    def _mp_pendientes(movs=None):
+        """Lo que todavia esta en Mercado Pago: [(clave, monto, concepto)], del cobro mas
+        viejo al mas nuevo (MP libera en ese orden)."""
+        from models import MovimientoCaja, MpPase
+        corte = _mp_iniciar(movs)
+        movs = movs if movs is not None else MovimientoCaja.query.all()
+        pasado = {}
+        for p in MpPase.query.all():
+            pasado[p.clave] = pasado.get(p.clave, 0.0) + (p.monto or 0)
+        out = []
+        for k, v in _mp_cobrado(movs, corte).items():
+            x = round(v["monto"] - pasado.get(k, 0.0), 2)
+            if x > 0.005:
+                out.append((k, x, v["concepto"]))
+        return out
+
+    def _mp_pasar(monto, tipo, lote):
+        """Pasa `monto` de Mercado Pago a la caja, empezando por el cobro mas viejo. SIN
+        commit. Devuelve lo que pudo pasar."""
+        from models import MpPase
+        resta = round(monto, 2)
+        for k, disp, concepto in _mp_pendientes():
+            if resta <= 0.005:
+                break
+            x = round(min(resta, disp), 2)
+            db.session.add(MpPase(clave=k, monto=x, tipo=tipo, lote=lote,
+                                  concepto=concepto[:300], fecha=today_uy()))
+            resta = round(resta - x, 2)
+        return round(monto - resta, 2)
+
+    def _limpiar_mp_pases():
+        """Si una venta se anulo (ya no tiene ningun ingreso en la caja), su pase se va
+        con ella: si el disco se vuelve a vender por MP, esa plata nueva si esta en MP."""
+        from models import MovimientoCaja, MpPase
+        pases = MpPase.query.all()
+        if not pases:
+            return
+        vivas = {_mp_clave(m) for m in MovimientoCaja.query.filter_by(tipo="ingreso").all()}
+        sobran = [p for p in pases if p.clave not in vivas]
+        for p in sobran:
+            db.session.delete(p)
+        if sobran:
+            db.session.commit()
+
+    def _mp_transferencias(limite=3):
+        """Ultimas transferencias de MP a la caja (para mostrarlas y poder deshacerlas)."""
+        from models import MpPase
+        lotes = {}
+        for p in MpPase.query.filter_by(tipo="transferencia").order_by(MpPase.id.desc()).all():
+            x = lotes.setdefault(p.lote, {"lote": p.lote, "fecha": p.fecha, "monto": 0.0})
+            x["monto"] += (p.monto or 0)
+        return list(lotes.values())[:limite]
 
     def _sincronizar_caja_una_vez():
         from models import MovimientoCaja, Disc, Pedido, Egreso, Reserva
@@ -6223,6 +6363,9 @@ def register_routes(app: Flask) -> None:
         except (ValueError, TypeError):
             saldo_inicial = 0.0
 
+        # Lo que sigue en Mercado Pago (va primero: la primera vez guarda el corte).
+        mp_pendiente = round(sum((x for _k, x, _c in _mp_pendientes(movs)), 0.0), 2)
+
         # Los adelantos de MP son un PUENTE, no plata nueva: el adelanto y la venta por
         # MP son la MISMA plata (vos adelantas lo que MP te va a pagar). Por eso el
         # adelanto NO cuenta como ingreso en el saldo ni en la lista (si contara, esa
@@ -6282,29 +6425,8 @@ def register_routes(app: Flask) -> None:
                 k = m.metodo if m.metodo in ("mercadopago", "transferencia", "efectivo", "otro") else "sin"
                 por_metodo[k] -= (m.monto_uyu or 0)
 
-        # Plata todavia retenida en Mercado Pago = ventas por MP de los ultimos 30 dias
-        # MENOS lo que ya adelantaste (esas ventas ya las tenes en el banco via tu
-        # adelanto) y lo que MP ya pago (adelantos saldados). Cuando adelantaste todo,
-        # queda 0: no hay nada de MP que no tengas ya en el banco.
-        from datetime import datetime as _dt2, timedelta as _td
-        limite_mp = today_uy() - _td(days=30)
-        mp_bruto = sum(
-            (m.monto_uyu or 0) for m in movs
-            if m.tipo == "ingreso" and not m.es_aporte
-            and m.metodo == "mercadopago" and m.fecha and m.fecha > limite_mp
-        ) - sum(
-            (m.monto_uyu or 0) for m in movs
-            if m.origen == "giftcard_uso" and m.metodo == "mercadopago"
-            and m.fecha and m.fecha > limite_mp
-        )
-        # Solo restan los adelantos de la MISMA ventana de 30 dias (son los que cubren
-        # esas ventas). Antes restaban todos los adelantos de la historia, incluso los ya
-        # saldados, y tapaban las ventas nuevas por MP ("En MP" quedaba en 0).
-        adelanto_todos = sum(
-            m.monto_uyu or 0 for m in movs
-            if (m.adelanto_mp or "") and m.fecha and m.fecha > limite_mp
-        )
-        mp_pendiente = max(0.0, mp_bruto - adelanto_todos)
+        # Plata todavia en Mercado Pago (mp_pendiente, calculada arriba) = lo cobrado por MP
+        # que Facundo todavia no transfirio a la caja ni adelanto con su plata.
         # Adelantos de MP: aportes que Facundo hizo para tener la liquidez de MP
         # antes de que MP pague. Los 'pendiente' todavia esperan el pago de MP.
         adelantos_pendientes = [m for m in movs if (m.adelanto_mp or "") == "pendiente"]
@@ -6472,6 +6594,7 @@ def register_routes(app: Flask) -> None:
             "mercaderia_count": mercaderia_count,
             "por_adelantar": round(por_adelantar, 2),
             "adelantos_pendientes": adelantos_pendientes,
+            "mp_transferencias": _mp_transferencias(),
             "adelanto_pendiente_total": round(adelanto_pendiente_total, 2),
             "por_metodo": {k: round(v, 2) for k, v in por_metodo.items()},
             "desglose_tipos": desglose_tipos,
@@ -6817,6 +6940,10 @@ def register_routes(app: Flask) -> None:
         from models import MovimientoCaja
         m = MovimientoCaja.query.get_or_404(mov_id)
         origen = m.origen or "manual"
+        if m.adelanto_mp:   # sin el adelanto, esa plata vuelve a estar en Mercado Pago
+            from models import MpPase
+            for p in MpPase.query.filter_by(lote=f"a{m.id}", tipo="adelanto").all():
+                db.session.delete(p)
         db.session.delete(m)
         db.session.commit()
         if origen != "manual":
@@ -6886,8 +7013,55 @@ def register_routes(app: Flask) -> None:
             origen="manual", origen_id=None,
         )
         db.session.add(mov)
+        db.session.flush()   # para tener el id
+        _mp_pasar(monto, "adelanto", f"a{mov.id}")
         db.session.commit()
         flash(f"Adelantaste ${monto:,.0f} de tu plata. Cuando MP te pague, tocá «MP ya me pagó» para registrar el retiro.", "success")
+        return redirect(url_for("caja"))
+
+    @app.route("/admin/caja/transferir-mp", methods=["POST"])
+    @auth.admin_required
+    def caja_transferir_mp():
+        """Facundo mando plata de Mercado Pago a la cuenta de Arcano: deja de figurar "En
+        Mercado Pago" y pasa a "Plata en caja ahora". No crea ningun ingreso (la venta ya
+        esta en la caja), solo cambia donde esta la plata."""
+        import uuid as _uuid
+        en_mp = round(sum(x for _k, x, _c in _mp_pendientes()), 2)
+        monto = round(_parse_monto_caja(request.form.get("monto")), 2)
+        _p = lambda n: f"$ {round(n):,.0f}".replace(",", ".")
+        # El form trae cuanto habia en MP al abrir la pagina: si cambio (doble click, otra
+        # pestana, una venta nueva) no se hace nada y se avisa.
+        visto = _parse_monto_caja(request.form.get("en_mp"))
+        if en_mp <= 0:
+            flash("No hay plata en Mercado Pago para transferir.", "warning")
+        elif abs(visto - en_mp) > 0.5:
+            flash(f"Lo que hay en Mercado Pago cambió (ahora {_p(en_mp)}). No se transfirió nada: "
+                  "revisalo y tocá de nuevo.", "warning")
+        elif monto <= 0:
+            flash("Escribí cuánto transferiste.", "error")
+        elif monto > en_mp + 0.5:
+            flash(f"En Mercado Pago hay {_p(en_mp)}: no podés transferir más que eso.", "error")
+        else:
+            # El campo muestra pesos enteros: si dejo el total, pasa el total con centavos.
+            hecho = _mp_pasar(en_mp if abs(monto - en_mp) <= 0.5 else monto,
+                              "transferencia", "t" + _uuid.uuid4().hex)
+            db.session.commit()
+            flash(f"Listo: {_p(hecho)} pasaron de Mercado Pago a la caja.", "success")
+        return redirect(url_for("caja"))
+
+    @app.route("/admin/caja/transferir-mp/<lote>/deshacer", methods=["POST"])
+    @auth.admin_required
+    def caja_deshacer_transferencia_mp(lote):
+        from models import MpPase
+        pases = MpPase.query.filter_by(lote=lote, tipo="transferencia").all()
+        if not pases:
+            flash("Esa transferencia ya estaba deshecha.", "warning")
+            return redirect(url_for("caja"))
+        total = f"$ {round(sum(p.monto or 0 for p in pases)):,.0f}".replace(",", ".")
+        for p in pases:
+            db.session.delete(p)
+        db.session.commit()
+        flash(f"Transferencia deshecha: {total} vuelven a figurar en Mercado Pago.", "success")
         return redirect(url_for("caja"))
 
     @app.route("/admin/caja/movimiento/<int:mov_id>/saldar-adelanto", methods=["POST"])
@@ -14617,12 +14791,18 @@ def register_routes(app: Flask) -> None:
         if accion == "quedar":
             m = round(disc.sena_efectiva or 0, 2)
             if m > 0:
-                db.session.add(MovimientoCaja(
+                _ret = MovimientoCaja(
                     fecha=today_uy(), tipo="ingreso", monto_uyu=m,
                     concepto=(f"Sena retenida: {disc.artista or ''} - {disc.titulo or ''}".strip(" -"))[:300],
                     metodo=disc.sena_metodo or disc.resto_metodo, categoria="Sena retenida",
                     origen="manual", origen_categoria="Sena retenida", manual_override=True,
-                ))
+                )
+                db.session.add(_ret)
+                db.session.flush()
+                # Si esa sena ya se habia transferido de Mercado Pago, sigue transferida.
+                from models import MpPase
+                for p in MpPase.query.filter_by(clave=f"disc:{disc.id}").all():
+                    p.clave = f"mov:{_ret.id}"
             for o in olds:
                 db.session.delete(o)
             _limpiar_sena(disc)
