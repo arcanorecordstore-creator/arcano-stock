@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from flask import (
     Flask,
+    abort,
     render_template,
     jsonify,
     request,
@@ -62,7 +63,12 @@ import buscar_foto as busqueda_foto
 # Version del proyecto. UNICA fuente de verdad: la muestran el pie del admin y
 # el pie de la tienda publica. Al entregar un cambio, se bumpea SOLO aca.
 # ---------------------------------------------------------------------------
-APP_VERSION = "6.89"
+APP_VERSION = "6.90"
+
+# Huella (SHA-256) de la clave con que la Valija de discos lee /api/valija. La clave real no
+# esta aca: vive en la compu de Facundo. Se puede reemplazar con la variable VALIJA_TOKEN_SHA256
+# en Render; con "no" la ruta queda apagada.
+VALIJA_TOKEN_SHA256 = "cbeaf5475478294cb8ede6b712135b03dc358956c00969f1a805b027f1b889c5"
 import metrics
 import auth
 import mailer
@@ -11682,6 +11688,47 @@ def register_routes(app: Flask) -> None:
             # Es para Meta, no para Google: que no aparezca en los buscadores
             "X-Robots-Tag": "noindex",
         }
+
+    @app.route("/api/valija")
+    def api_valija():
+        """Salida PRIVADA y de solo lectura para "Valija de discos", la web personal de Facundo.
+
+        Devuelve los discos Disponibles y Apartados para mi con sus tracks. No incluye
+        precios, costos, clientes ni notas. Pide una clave larga al azar
+        de la que aca solo se guarda la huella (VALIJA_TOKEN_SHA256)."""
+        import hashlib
+        import hmac
+        esperada = (os.environ.get("VALIJA_TOKEN_SHA256") or VALIJA_TOKEN_SHA256).strip().lower()
+        if len(esperada) != 64:
+            abort(404)
+        recibida = request.headers.get("Authorization", "")
+        clave = recibida[7:] if recibida.startswith("Bearer ") else ""
+        huella = hashlib.sha256(clave.encode("utf-8")).hexdigest()
+        if not hmac.compare_digest(huella.encode(), esperada.encode()):
+            return jsonify({"error": "sin permiso"}), 401
+        discs = (Disc.query
+                 .filter(Disc.estado.in_(["Disponible", "Apartado para mi"]))
+                 .filter(Disc.es_mystery_box.isnot(True))
+                 .filter(db.or_(Disc.estado != "Disponible", Disc.stock > 0))
+                 .order_by(Disc.id).all())
+        por_disco = {d.id: [] for d in discs}
+        for t in Track.query.order_by(Track.disc_id, Track.posicion, Track.id).all():
+            if t.disc_id in por_disco:
+                por_disco[t.disc_id].append({
+                    "id": t.id, "posicion": t.posicion, "lado": t.lado, "titulo": t.titulo,
+                    "artista": t.artista, "sample_local": t.sample_local,
+                    "youtube_url": t.youtube_url, "youtube_start": t.youtube_start})
+        ultimo = max((d.fecha_ingreso for d in discs if d.fecha_ingreso), default=None)
+        resp = jsonify({
+            "ultimo_ingreso": ultimo.date().isoformat() if ultimo else "",
+            "discos": [{
+                "id": d.id, "artista": d.artista, "titulo": d.titulo, "sello": d.sello,
+                "anio": d.anio, "genero": d.genero, "cover_local": d.cover_local,
+                "origen": d.origen, "estado": d.estado, "tracks": por_disco[d.id],
+            } for d in discs]})
+        resp.headers["Cache-Control"] = "no-store, private"
+        resp.headers["X-Robots-Tag"] = "noindex"
+        return resp
 
     # ----------------------------------------------------------------------
     # ADMIN: bandeja de reservas

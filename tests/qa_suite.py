@@ -196,6 +196,26 @@ def test_publico(c):
 
 def test_seo(c):
     cat("SEO / robots / sitemap")
+    # Salida privada para la Valija de discos
+    clave = "x" * 40
+    import hashlib
+    os.environ["VALIJA_TOKEN_SHA256"] = "no"
+    check_status(c, "GET", "/api/valija", 404, "Valija: apagada no existe")
+    os.environ["VALIJA_TOKEN_SHA256"] = hashlib.sha256(clave.encode()).hexdigest()
+    check_status(c, "GET", "/api/valija", 401, "Valija: la huella no sirve de clave", headers={"Authorization": "Bearer " + os.environ["VALIJA_TOKEN_SHA256"]})
+    check_status(c, "GET", "/api/valija", 401, "Valija: sin clave no entra")
+    check_status(c, "GET", "/api/valija", 401, "Valija: clave mala no entra", headers={"Authorization": "Bearer " + "y" * 40})
+    check_status(c, "GET", "/api/valija", 401, "Valija: clave con acentos no rompe", headers={"Authorization": "Bearer \u00e1"})
+    check_status(c, "POST", "/api/valija", 405, "Valija: es solo lectura", headers={"Authorization": "Bearer " + clave})
+    r = check_status(c, "GET", "/api/valija", 200, "Valija: con clave responde", headers={"Authorization": "Bearer " + clave})
+    if r is not None and r.status_code == 200:
+        ds = r.get_json()["discos"]
+        permitidos = {"id", "artista", "titulo", "sello", "anio", "genero", "cover_local", "origen", "estado", "tracks"}
+        check("Valija: trae discos", len(ds) > 0, "vino vacia")
+        check("Valija: solo disponibles y apartados", {d["estado"] for d in ds} <= {"Disponible", "Apartado para mi"}, "hay otros estados")
+        check("Valija: sin precios, costos ni clientes", all(set(d) == permitidos for d in ds), "hay campos de mas")
+    os.environ.pop("VALIJA_TOKEN_SHA256", None)
+
     r = check_status(c, "GET", "/sitemap.xml", 200, "Sitemap carga")
     if r is not None:
         xml = r.get_data(as_text=True)
